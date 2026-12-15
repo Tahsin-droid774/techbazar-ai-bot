@@ -20,13 +20,17 @@ CFG_FILE = "app_config.json"
 DEFAULT_URL = "https://techbazar-ai-bot-8wpxyga9ggtwjdccat2kmb.streamlit.app"
 
 def load_cfg():
+    base = {"name": "OmniMind AI", "tag": "One Platform. Every Answer. Ask Anything!", "url": DEFAULT_URL}
     if os.path.exists(CFG_FILE):
         try:
             with open(CFG_FILE, "r") as f:
-                return json.load(f)
+                d = json.load(f)
+                base["name"] = d.get("name") or d.get("app_name") or base["name"]
+                base["tag"] = d.get("tag") or d.get("tagline") or base["tag"]
+                base["url"] = d.get("url") or d.get("app_url") or base["url"]
         except Exception:
             pass
-    return {"name": "OmniMind AI", "tag": "One Platform. Every Answer. Ask Anything!", "url": DEFAULT_URL}
+    return base
 
 def save_cfg(c):
     with open(CFG_FILE, "w") as f:
