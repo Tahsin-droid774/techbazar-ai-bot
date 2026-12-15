@@ -50,6 +50,30 @@ def get_key():
     except Exception:
         return os.environ.get("GEMINI_API_KEY", "").strip()
 
+def get_candidate_models(client, prefer_pro=False):
+    priority = (
+        ["gemini-3.5-pro", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3-pro", "gemini-3-flash"]
+        if prefer_pro
+        else ["gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-3.5-pro", "gemini-3-flash"]
+    )
+    discovered = []
+    try:
+        for m in client.models.list():
+            mname = getattr(m, "name", "").replace("models/", "")
+            methods = getattr(m, "supported_generation_methods", []) or []
+            if "gemini" in mname and (not methods or "generateContent" in methods):
+                discovered.append(mname)
+    except Exception:
+        pass
+    ordered = []
+    for p in priority:
+        if p not in ordered:
+            ordered.append(p)
+    for d in discovered:
+        if d not in ordered and "embedding" not in d and "imagen" not in d:
+            ordered.append(d)
+    return ordered[:6]
+
 cfg = load_cfg()
 welcome_txt = f"Welcome to **{cfg['name']}** — Ask me **anything** in English, বাংলা, or Banglish, or upload any Photo, PDF, or Code file!"
 
@@ -60,7 +84,7 @@ if "qp" not in st.session_state:
 
 with st.sidebar:
     st.markdown(f"## 🧠 {cfg['name']}")
-    engine = st.selectbox("AI Engine", ["Gemini 3 Flash (Fast)", "Gemini 3 Deep Reasoning (Pro)"])
+    engine = st.selectbox("AI Engine", ["Gemini 3.5 Flash-Lite (Ultra-Fast)", "Gemini 3.5 Pro (Deep Reasoning)"])
     mode = st.selectbox("Expert Mode", ["Universal Genius", "Study & Exam Tutor", "Code Architect", "Math Solver", "Writer & Translator"])
     web_on = st.toggle("Live Google Search + Sources", value=True)
     up_file = st.file_uploader("Upload Image, PDF, or Code", type=["png", "jpg", "jpeg", "webp", "pdf", "txt", "py", "cpp", "js"])
@@ -139,7 +163,7 @@ with tab1:
 
                 sys_msg = f"You are {cfg['name']}, an all-knowing AI ({mode}). Give complete, accurate answers in the user's language so nobody leaves unanswered."
                 tools = [{"google_search": {}}] if web_on else None
-                models = ["gemini-3-pro-preview", "gemini-3-flash", "gemini-2.5-flash"] if "Pro" in engine else ["gemini-3-flash", "gemini-2.5-flash"]
+                models = get_candidate_models(client, prefer_pro=("Pro" in engine))
 
                 reply, srcs, ok, err = "", [], False, ""
                 for mid in models:
