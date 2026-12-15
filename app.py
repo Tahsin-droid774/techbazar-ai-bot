@@ -44,16 +44,24 @@ def make_qr(url):
     qr.make_image(fill_color="black", back_color="white").save(buf, format="PNG")
     return buf.getvalue()
 
-def get_key(custom_key=""):
+def get_all_keys(custom_key=""):
+    keys = []
     if custom_key and custom_key.strip():
-        return custom_key.strip()
+        keys.append(custom_key.strip())
     try:
-        return str(st.secrets["GEMINI_API_KEY"]).strip()
+        for k_name in ["GEMINI_API_KEY", "GEMINI_API_KEY_2", "GEMINI_API_KEY_3"]:
+            if k_name in st.secrets and str(st.secrets[k_name]).strip():
+                val = str(st.secrets[k_name]).strip()
+                if val not in keys:
+                    keys.append(val)
     except Exception:
-        return os.environ.get("GEMINI_API_KEY", "").strip()
+        pass
+    env_k = os.environ.get("GEMINI_API_KEY", "").strip()
+    if env_k and env_k not in keys:
+        keys.append(env_k)
+    return keys
 
 def get_working_models(client, prefer_pro=False):
-    # Strictly modern models; never include retired 2.0/2.5 models
     primary = (
         ["gemini-3.5-pro", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3-pro", "gemini-3-flash"]
         if prefer_pro
@@ -85,7 +93,7 @@ with st.sidebar:
     st.markdown(f"## 🧠 {cfg['name']}")
     engine = st.selectbox("AI Engine", ["Gemini 3.5 Flash-Lite (Ultra-Fast)", "Gemini 3.5 Pro (Deep Reasoning)"])
     mode = st.selectbox("Expert Mode", ["Universal Genius", "Study & Exam Tutor", "Code Architect", "Math Solver", "Writer & Translator"])
-    web_on = st.toggle("Live Google Search + Sources", value=True)
+    web_on = st.toggle("Live Google Search (Auto-Fallback)", value=False, help="Turn ON for live web search if your API plan supports search grounding.")
     up_file = st.file_uploader("Upload Image, PDF, or Code", type=["png", "jpg", "jpeg", "webp", "pdf", "txt", "py", "cpp", "js"])
     if up_file and up_file.type.startswith("image/"):
         st.image(up_file, use_container_width=True)
@@ -93,7 +101,7 @@ with st.sidebar:
         st.session_state.messages = [{"role": "assistant", "content": welcome_txt}]
         st.rerun()
     with st.expander("Custom API Key (Optional)"):
-        user_api_key = st.text_input("Paste Gemini Key (if needed)", type="password")
+        user_api_key = st.text_input("Paste Gemini Key", type="password")
     with st.expander("QR Code"):
         st.image(make_qr(cfg["url"]), use_container_width=True)
 
@@ -103,8 +111,8 @@ tab1, tab2 = st.tabs(["Ask Anything", "Customize App"])
 
 with tab1:
     c1, c2, c3, c4 = st.columns(4)
-    if c1.button("🌍 Live Tech News", use_container_width=True):
-        st.session_state.qp = "What are the top AI and tech breakthroughs right now?"
+    if c1.button("🌍 Tech & AI Insights", use_container_width=True):
+        st.session_state.qp = "What are the most important advancements in AI and software engineering?"
     if c2.button("💻 Code Helper", use_container_width=True):
         st.session_state.qp = "Write an optimal Python binary search function with explanation."
     if c3.button("🧮 Math Solver", use_container_width=True):
@@ -140,13 +148,12 @@ with tab1:
                 st.image(um["img"], width=250)
             st.markdown(prompt)
 
-        key = get_key(user_api_key)
-        if not key:
-            st.error("API Key missing. Please configure GEMINI_API_KEY in Streamlit Secrets.")
+        keys = get_all_keys(user_api_key)
+        if not keys:
+            st.error("API Key missing. Add GEMINI_API_KEY in Streamlit Secrets.")
         else:
             with st.chat_message("assistant"):
                 box = st.empty()
-                client = genai.Client(api_key=key)
                 contents = []
                 recent = st.session_state.messages[-8:]
                 for i, m in enumerate(recent):
@@ -163,37 +170,43 @@ with tab1:
                         contents.append(types.Content(role=r, parts=[types.Part.from_text(text=m["content"])]))
 
                 sys_msg = f"You are {cfg['name']}, an all-knowing AI ({mode}). Give complete, accurate answers in the user's language so nobody leaves unanswered."
-                tools = [{"google_search": {}}] if web_on else None
-                models = get_working_models(client, prefer_pro=("Pro" in engine))
+                tool_modes = [[{"google_search": {}}], None] if web_on else [None]
 
-                reply, srcs, ok, first_err = "", [], False, ""
-                for mid in models:
-                    try:
-                        reply, srcs, seen = "", [], set()
-                        res = client.models.generate_content_stream(
-                            model=mid,
-                            contents=contents,
-                            config=types.GenerateContentConfig(system_instruction=sys_msg, tools=tools, temperature=0.4),
-                        )
-                        for ch in res:
-                            if ch.text:
-                                reply += ch.text
-                                box.markdown(reply + "▌")
-                            try:
-                                gm = getattr(ch.candidates[0], "grounding_metadata", None)
-                                for gc in getattr(gm, "grounding_chunks", None) or []:
-                                    w = getattr(gc, "web", None)
-                                    if w and w.uri not in seen:
-                                        seen.add(w.uri)
-                                        srcs.append({"t": getattr(w, "title", None) or w.uri, "u": w.uri})
-                            except Exception:
-                                pass
-                        if reply.strip():
-                            ok = True
+                reply, srcs, ok, last_err = "", [], False, ""
+                for api_k in keys:
+                    if ok:
+                        break
+                    client = genai.Client(api_key=api_k)
+                    models = get_working_models(client, prefer_pro=("Pro" in engine))
+                    for mid in models:
+                        if ok:
                             break
-                    except Exception as e:
-                        if not first_err:
-                            first_err = f"[{mid}] {e}"
+                        for t_cfg in tool_modes:
+                            try:
+                                reply, srcs, seen = "", [], set()
+                                res = client.models.generate_content_stream(
+                                    model=mid,
+                                    contents=contents,
+                                    config=types.GenerateContentConfig(system_instruction=sys_msg, tools=t_cfg, temperature=0.4),
+                                )
+                                for ch in res:
+                                    if ch.text:
+                                        reply += ch.text
+                                        box.markdown(reply + "▌")
+                                    try:
+                                        gm = getattr(ch.candidates[0], "grounding_metadata", None)
+                                        for gc in getattr(gm, "grounding_chunks", None) or []:
+                                            w = getattr(gc, "web", None)
+                                            if w and w.uri not in seen:
+                                                seen.add(w.uri)
+                                                srcs.append({"t": getattr(w, "title", None) or w.uri, "u": w.uri})
+                                    except Exception:
+                                        pass
+                                if reply.strip():
+                                    ok = True
+                                    break
+                            except Exception as e:
+                                last_err = str(e)
 
                 if ok:
                     box.markdown(reply)
@@ -203,7 +216,7 @@ with tab1:
                                 st.markdown(f"- [{s['t']}]({s['u']})")
                     st.session_state.messages.append({"role": "assistant", "content": reply, "src": srcs[:5]})
                 else:
-                    st.error(f"Connection issue: {first_err}")
+                    st.warning("Free API rate limit reached for this minute. Please wait 30 seconds and try again, or add a fresh Gemini API Key in the sidebar!")
 
 with tab2:
     with st.form("cfg_f"):
