@@ -158,9 +158,16 @@ def get_welcome_msg(app_name: str) -> str:
         "Ask me **anything** in English, বাংলা, or Banglish—complex coding, math, live world news, study topics, or upload any **Photo, PDF, or Code file** from the sidebar for instant analysis!"
     )
 
+def get_api_key() -> str:
+    try:
+        if "GEMINI_API_KEY" in st.secrets:
+            return st.secrets["GEMINI_API_KEY"].strip()
+    except Exception:
+        pass
+    return os.environ.get("GEMINI_API_KEY", "").strip()
+
 cfg = load_config()
 
-# Reset old legacy greeting automatically if present
 if "messages" not in st.session_state or (
     st.session_state.messages
     and "NexGen Gadgets" in st.session_state.messages[0].get("content", "")
@@ -175,19 +182,19 @@ if "total_questions" not in st.session_state:
 # --- SIDEBAR ---
 with st.sidebar:
     st.markdown(f"## 🧠 {cfg['app_name']}")
-    st.caption("Frontier AI • Live Web • Vision & Docs")
+    st.caption("Gemini 3 Engine • Live Web • Vision & Docs")
     st.divider()
 
     model_choice = st.selectbox(
         "Intelligence Engine",
         [
-            "gemini-2.5-flash (Ultra-Fast + Live Web)",
-            "gemini-2.5-pro (Deep Reasoning — Pro Mode)",
+            "Gemini 3 Flash (Latest + Ultra-Fast)",
+            "Gemini 3 Deep Thinking (High Reasoning)",
         ],
         index=0,
-        help="Use Flash for instant web-connected answers, or Pro for heavy coding, math & deep reasoning.",
+        help="Powered by Gemini 3 with automatic multi-model fallback so it never fails.",
     )
-    selected_model_id = "gemini-2.5-pro" if "2.5-pro" in model_choice else "gemini-2.5-flash"
+    is_deep_mode = "Deep Thinking" in model_choice
 
     selected_mode = st.selectbox(
         "AI Specialist Mode",
@@ -248,7 +255,7 @@ with st.sidebar:
 # --- HERO HEADER ---
 st.markdown(f"""
 <div class="hero">
-    <div class="hero-pill">⚡ GEMINI 2.5 PRO & FLASH • LIVE GOOGLE SEARCH • VISION & PDF AI</div>
+    <div class="hero-pill">⚡ GEMINI 3 ENGINE • AUTO-FAILOVER • LIVE WEB & VISION AI</div>
     <h1>{cfg['app_name'].upper()}</h1>
     <p>{cfg['tagline']}</p>
 </div>
@@ -293,150 +300,4 @@ with tab_ask:
 
     if active_prompt:
         file_bytes = uploaded_file.getvalue() if uploaded_file is not None else None
-        file_mime = uploaded_file.type if uploaded_file is not None else None
-        file_name = uploaded_file.name if uploaded_file is not None else None
-
-        user_msg = {"role": "user", "content": active_prompt}
-        if file_bytes and file_mime and file_mime.startswith("image/"):
-            user_msg["image_bytes"] = file_bytes
-        elif file_name:
-            user_msg["file_label"] = file_name
-
-        st.session_state.messages.append(user_msg)
-        st.session_state.total_questions += 1
-
-        with st.chat_message("user"):
-            if user_msg.get("image_bytes"):
-                st.image(user_msg["image_bytes"], width=280)
-            elif file_name:
-                st.caption(f"📎 Attached File: `{file_name}`")
-            st.markdown(active_prompt)
-
-        api_key = st.secrets.get("GEMINI_API_KEY", os.environ.get("GEMINI_API_KEY", ""))
-        if not api_key:
-            st.error("GEMINI_API_KEY is missing in Streamlit Secrets.")
-        else:
-            with st.chat_message("assistant"):
-                placeholder = st.empty()
-                full_reply = ""
-                sources_list = []
-                try:
-                    client = genai.Client(api_key=api_key)
-                    contents = []
-                    recent_msgs = st.session_state.messages[-12:]
-                    for i, m in enumerate(recent_msgs):
-                        role = "user" if m["role"] == "user" else "model"
-                        if i == len(recent_msgs) - 1 and file_bytes:
-                            if file_mime and file_mime.startswith("image/"):
-                                pil_img = Image.open(io.BytesIO(file_bytes))
-                                contents.append(types.Content(role=role, parts=[pil_img, m["content"]]))
-                            elif file_mime == "application/pdf":
-                                pdf_part = types.Part.from_bytes(data=file_bytes, mime_type="application/pdf")
-                                contents.append(types.Content(role=role, parts=[pdf_part, m["content"]]))
-                            else:
-                                text_content = file_bytes.decode("utf-8", errors="replace")[:30000]
-                                combined = f"Attached File ({file_name}):\n```\n{text_content}\n```\n\nUser Question: {m['content']}"
-                                contents.append(types.Content(role=role, parts=[types.Part.from_text(text=combined)]))
-                        else:
-                            contents.append(types.Content(role=role, parts=[types.Part.from_text(text=m["content"])]))
-
-                    base_instruction = (
-                        f"{EXPERT_MODES[selected_mode]}\n\n"
-                        "CRITICAL RULES:\n"
-                        "1. Respond in the exact language the user used (English, Bengali, or Banglish).\n"
-                        "2. Give thorough, clear, well-structured answers with examples so the user never needs to look elsewhere."
-                    )
-                    gen_tools = [{"google_search": {}}] if live_search else None
-
-                    response = client.models.generate_content_stream(
-                        model=selected_model_id,
-                        contents=contents,
-                        config=types.GenerateContentConfig(
-                            system_instruction=base_instruction,
-                            tools=gen_tools,
-                            temperature=0.4,
-                        ),
-                    )
-                    seen_urls = set()
-                    for chunk in response:
-                        if chunk.text:
-                            full_reply += chunk.text
-                            placeholder.markdown(full_reply + "▌")
-                        try:
-                            cand = chunk.candidates[0]
-                            gm = getattr(cand, "grounding_metadata", None)
-                            chunks = getattr(gm, "grounding_chunks", None) or []
-                            for ch in chunks:
-                                web = getattr(ch, "web", None)
-                                if web and getattr(web, "uri", None) and web.uri not in seen_urls:
-                                    seen_urls.add(web.uri)
-                                    sources_list.append({
-                                        "title": getattr(web, "title", None) or web.uri,
-                                        "url": web.uri,
-                                    })
-                        except Exception:
-                            pass
-
-                    placeholder.markdown(full_reply)
-                    if sources_list:
-                        with st.expander("Verified Web Sources"):
-                            for s in sources_list[:6]:
-                                st.markdown(f"- [{s['title']}]({s['url']})")
-
-                    assistant_entry = {"role": "assistant", "content": full_reply}
-                    if sources_list:
-                        assistant_entry["sources"] = sources_list[:6]
-                    st.session_state.messages.append(assistant_entry)
-                except Exception as e:
-                    st.error(f"Connection Error: {e}")
-
-# ==========================================
-# TAB 2: EXPLORE CAPABILITIES
-# ==========================================
-with tab_explore:
-    st.markdown(f"### How {cfg['app_name']} Delivers Complete Answers Every Time")
-    c1, c2, c3 = st.columns(3)
-    with c1:
-        st.markdown("""
-        <div class="topic-card">
-            <h4>🧠 Dual Pro & Flash Engine</h4>
-            <p>Switch between Ultra-Fast Flash and Deep-Reasoning Gemini 2.5 Pro for complex programming, mathematics, and research.</p>
-        </div>
-        """, unsafe_allow_html=True)
-    with c2:
-        st.markdown("""
-        <div class="topic-card">
-            <h4>🌐 Live Search + Source Links</h4>
-            <p>Pulls live information from the web and attaches clickable source links so every factual answer is verifiable.</p>
-        </div>
-        """, unsafe_allow_html=True)
-    with c3:
-        st.markdown("""
-        <div class="topic-card">
-            <h4>📎 Vision, PDF & Code Reader</h4>
-            <p>Upload photos, handwritten math, PDF books/papers, or source code files to get instant summaries, fixes, and explanations.</p>
-        </div>
-        """, unsafe_allow_html=True)
-
-# ==========================================
-# TAB 3: CUSTOMIZE APP
-# ==========================================
-with tab_customize:
-    st.markdown("### Personalize Your AI Platform")
-    with st.form("custom_app_form"):
-        new_name = st.text_input("App Name", value=cfg["app_name"])
-        new_tagline = st.text_input("App Subtitle / Tagline", value=cfg["tagline"])
-        new_url = st.text_input("Live App URL (For QR Code)", value=cfg["app_url"])
-        new_apk = st.text_input("Android APK Link (Optional)", value=cfg.get("apk_url", ""))
-
-        if st.form_submit_button("Save App Branding", use_container_width=True):
-            cfg.update({
-                "app_name": new_name.strip() or "OmniMind AI",
-                "tagline": new_tagline.strip(),
-                "app_url": new_url.strip() or DEFAULT_APP_URL,
-                "apk_url": new_apk.strip(),
-            })
-            save_config(cfg)
-            st.session_state.messages[0] = {"role": "assistant", "content": get_welcome_msg(cfg["app_name"])}
-            st.success("Branding updated!")
-            st.rerun()
+        file_mime = uploaded_file.type if
