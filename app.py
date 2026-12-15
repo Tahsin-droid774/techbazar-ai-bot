@@ -1,10 +1,12 @@
 import os
 import re
 import csv
+import io
 import json
 import time
 from datetime import datetime
 import streamlit as st
+import qrcode
 from google import genai
 from google.genai import types
 
@@ -15,521 +17,546 @@ st.markdown("""
 .stApp { background: linear-gradient(135deg, #0b0f19 0%, #111827 100%); color: #f8fafc; }
 .hero { background: linear-gradient(90deg, #1e1b4b, #0f172a); border: 1px solid #4f46e5; border-radius: 14px; padding: 18px 24px; margin-bottom: 18px; }
 .hero h1 { margin: 0; font-size: 26px; color: #818cf8; }
-.hero p { margin: 4px 0 0; color: #94a3b8; font-size: 13px; }
-div[data-testid="stMetric"] { background: #1e293b; border: 1px solid #334155; border-top: 3px solid #6366f1; padding: 14px; border-radius: 12px; }
-.login-box { background: #1e293b; border: 1px solid #4f46e5; border-radius: 16px; padding: 28px; text-align: center; margin-top: 15px; }
+.hero p { margin: 4px 0 0; font-size: 13px; color: #94a3b8; }
+div[data-testid="stMetric"] { background: #1e293b; border: 1px solid #334155; border-top: 3px solid #6366f1; padding: 14px; border-radius: 10px; }
+.login-box { background: #1e293b; border: 1px solid #4f46e5; border-radius: 16px; padding: 28px; text-align: center; margin-top: 20px; }
 </style>
 """, unsafe_allow_html=True)
 
-try:
-    API_KEY = st.secrets["GEMINI_API_KEY"]
-except Exception:
-    API_KEY = "YOUR_API_KEY"
-
-client = genai.Client(api_key=API_KEY)
-
-ORDER_FILE = "orders.csv"
-PRODUCT_FILE = "products.csv"
+PRODUCTS_FILE = "products.csv"
+ORDERS_FILE = "orders.csv"
 SETTINGS_FILE = "store_settings.json"
-ADMIN_PASSWORD = "admin123"
+DEFAULT_APP_URL = "https://techbazar-ai-bot-8wpxyga9ggtwjdccat2kmb.streamlit.app"
 
+DEFAULT_PRODUCTS = [
+    {"name": "iPhone 18 (128GB)", "price": 135000, "stock": "In Stock"},
+    {"name": "iPhone 18 Pro Max (256GB)", "price": 175000, "stock": "In Stock"},
+    {"name": "Samsung Galaxy S26 Ultra", "price": 155000, "stock": "In Stock"},
+    {"name": "Apple AirPods Pro 3", "price": 28500, "stock": "In Stock"},
+    {"name": "Nothing Watch Pro 2", "price": 6800, "stock": "Out of Stock"},
+]
+
+DEFAULT_SETTINGS = {
+    "store_name": "TechBazar BD",
+    "address": "House 12, Road 5, Dhanmondi, Dhaka",
+    "phone": "+880 1411734985",
+    "bkash": "01326365431",
+    "nagad": "01326365431 (Personal)",
+    "delivery_dhaka": 60,
+    "delivery_outside": 120,
+    "apk_url": "",
+    "app_url": DEFAULT_APP_URL,
+}
+
+def generate_qr_bytes(url: str) -> bytes:
+    qr = qrcode.QRCode(
+        version=1,
+        error_correction=qrcode.constants.ERROR_CORRECT_H,
+        box_size=10,
+        border=2,
+    )
+    qr.add_data(url)
+    qr.make(fit=True)
+    img = qr.make_image(fill_color="#0f172a", back_color="#ffffff")
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
 
 def load_settings():
-    default = {
-        "admin_name": "Tahsin Ahmed",
-        "hotline": "+880 1700-000000",
-        "showroom": "House 12, Road 5, Dhanmondi, Dhaka",
-        "bkash_no": "01700-000000 (Personal)",
-        "nagad_no": "01800-000000 (Personal)",
-        "dhaka_fee": 60,
-        "outside_fee": 120,
-        "apk_url": "",
-    }
-    if not os.path.isfile(SETTINGS_FILE):
-        with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
-            json.dump(default, f, indent=2)
-        return default
-    with open(SETTINGS_FILE, "r", encoding="utf-8") as f:
-        data = json.load(f)
-    default.update(data)
-    return default
+    if os.path.exists(SETTINGS_FILE):
+        try:
+            with open(SETTINGS_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                for k, v in DEFAULT_SETTINGS.items():
+                    if k not in data:
+                        data[k] = v
+                return data
+        except Exception:
+            pass
+    save_settings(DEFAULT_SETTINGS)
+    return DEFAULT_SETTINGS.copy()
 
-
-def save_settings(cfg):
+def save_settings(settings):
     with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
-        json.dump(cfg, f, indent=2)
-
-
-def init_products():
-    if not os.path.isfile(PRODUCT_FILE):
-        items = [
-            ["iPhone 18 (128GB)", "135000", "In Stock"],
-            ["iPhone 18 Pro Max (256GB)", "175000", "In Stock"],
-            ["Samsung Galaxy S26 Ultra", "155000", "In Stock"],
-            ["Apple AirPods Pro 3", "28500", "In Stock"],
-            ["Nothing Watch Pro 2", "6800", "Out of Stock"],
-        ]
-        with open(PRODUCT_FILE, "w", newline="", encoding="utf-8") as f:
-            w = csv.writer(f)
-            w.writerow(["Product", "Price", "Status"])
-            w.writerows(items)
-
+        json.dump(settings, f, indent=2)
 
 def load_products():
-    init_products()
-    with open(PRODUCT_FILE, "r", encoding="utf-8") as f:
-        return list(csv.reader(f))[1:]
+    if not os.path.exists(PRODUCTS_FILE):
+        save_products(DEFAULT_PRODUCTS)
+        return DEFAULT_PRODUCTS.copy()
+    items = []
+    with open(PRODUCTS_FILE, "r", encoding="utf-8", newline="") as f:
+        for row in csv.DictReader(f):
+            try:
+                items.append({
+                    "name": row["name"].strip(),
+                    "price": int(float(row["price"])),
+                    "stock": row["stock"].strip(),
+                })
+            except Exception:
+                continue
+    return items
 
-
-def save_products(products):
-    with open(PRODUCT_FILE, "w", newline="", encoding="utf-8") as f:
-        w = csv.writer(f)
-        w.writerow(["Product", "Price", "Status"])
-        w.writerows(products)
-
+def save_products(items):
+    with open(PRODUCTS_FILE, "w", encoding="utf-8", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=["name", "price", "stock"])
+        writer.writeheader()
+        writer.writerows(items)
 
 def load_orders():
-    if not os.path.isfile(ORDER_FILE):
+    if not os.path.exists(ORDERS_FILE):
         return []
-    with open(ORDER_FILE, "r", encoding="utf-8") as f:
-        rows = list(csv.reader(f))[1:]
-    data = []
-    for r in rows:
-        if len(r) >= 7:
-            tot = int(r[7]) if len(r) > 7 and str(r[7]).isdigit() else 0
-            pay = r[8] if len(r) > 8 and r[8] else "Cash on Delivery"
-            stt = r[9] if len(r) > 9 and r[9] else "Processing"
-            data.append([r[0], r[1], r[2], r[3], r[4], r[5], r[6], tot, pay, stt])
-    return data
-
+    orders = []
+    with open(ORDERS_FILE, "r", encoding="utf-8", newline="") as f:
+        for row in csv.DictReader(f):
+            orders.append(row)
+    return orders
 
 def save_all_orders(orders):
-    with open(ORDER_FILE, "w", newline="", encoding="utf-8") as f:
-        w = csv.writer(f)
-        w.writerow(["Order ID", "Time", "Customer Name", "Phone", "Address", "Product", "Quantity", "Total BDT", "Payment", "Status"])
-        w.writerows(orders)
+    fieldnames = [
+        "order_id", "timestamp", "customer_name", "phone", "address",
+        "items", "total_bdt", "payment_method", "trx_id", "status"
+    ]
+    with open(ORDERS_FILE, "w", encoding="utf-8", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=fieldnames)
+        writer.writeheader()
+        for o in orders:
+            writer.writerow({k: o.get(k, "") for k in fieldnames})
 
-
-def build_invoice(oid, otime, cname, phone, addr, zone, pname, qty, uprice, sub, deliv, tot, pay_method):
-    cfg = load_settings()
-    is_cod = "cod" in pay_method.lower() or "cash" in pay_method.lower()
-    stamp_text = "PAYABLE ON DELIVERY" if is_cod else f"PAID VIA {pay_method.upper()}"
-    stamp_color = "#d32f2f" if is_cod else "#1b5e20"
-
-    return f"""<!DOCTYPE html>
-<html>
-<head>
-<meta charset="UTF-8">
-<title>Invoice {oid}</title>
-<style>
-body {{ font-family: Arial, sans-serif; background: #f4f6f9; padding: 30px; color: #222; }}
-.box {{ max-width: 700px; margin: auto; background: #fff; padding: 30px; border-radius: 10px; border-top: 6px solid #4f46e5; }}
-.top {{ display: flex; justify-content: space-between; border-bottom: 2px solid #eee; padding-bottom: 15px; }}
-.brand h1 {{ margin: 0; color: #4f46e5; font-size: 24px; }}
-.meta {{ text-align: right; }}
-.badge {{ background: #e8f5e9; color: #1b5e20; padding: 4px 10px; font-weight: bold; font-size: 12px; border-radius: 4px; }}
-.grid {{ display: flex; gap: 15px; margin: 20px 0; }}
-.card {{ flex: 1; background: #f9fafc; padding: 12px; border-radius: 6px; border: 1px solid #e5e9f0; font-size: 14px; }}
-table {{ width: 100%; border-collapse: collapse; margin-top: 10px; }}
-th {{ background: #4f46e5; color: #fff; text-align: left; padding: 10px; font-size: 13px; }}
-td {{ padding: 10px; border-bottom: 1px solid #eee; font-size: 14px; }}
-.r {{ text-align: right; }}
-.tot {{ width: 280px; margin-left: auto; margin-top: 15px; }}
-.tot td {{ border: none; padding: 6px 10px; }}
-.grand {{ background: #eef2ff; font-weight: bold; color: #4f46e5; font-size: 16px; }}
-.stamp {{ border: 2px dashed {stamp_color}; color: {stamp_color}; padding: 6px 12px; font-weight: bold; display: inline-block; margin-top: 15px; }}
-.foot {{ margin-top: 30px; border-top: 1px solid #eee; padding-top: 12px; font-size: 12px; color: #666; text-align: center; }}
-.btn {{ display: block; width: 180px; margin: 20px auto 0; padding: 10px; background: #4f46e5; color: #fff; border: none; border-radius: 6px; cursor: pointer; }}
-@media print {{ .btn {{ display: none; }} }}
-</style>
-</head>
-<body>
-<div class="box">
-  <div class="top">
-    <div class="brand">
-      <h1>TECHBAZAR BD</h1>
-      <p>{cfg['showroom']}<br>Hotline: {cfg['hotline']}</p>
-    </div>
-    <div class="meta">
-      <h3>OFFICIAL INVOICE</h3>
-      <p>No: <strong>{oid}</strong><br>Date: {otime}</p>
-      <span class="badge">CONFIRMED</span>
-    </div>
-  </div>
-  <div class="grid">
-    <div class="card">
-      <strong>BILLED TO:</strong><br>{cname}<br>Phone: {phone}<br>Address: {addr}
-    </div>
-    <div class="card">
-      <strong>DELIVERY & AUTH:</strong><br>Zone: {zone}<br>Payment: {pay_method}<br>Authorized By: {cfg['admin_name']}
-    </div>
-  </div>
-  <table>
-    <tr>
-      <th>SL</th><th>Product</th><th class="r">Price</th><th class="r">Qty</th><th class="r">Total</th>
-    </tr>
-    <tr>
-      <td>01</td><td><strong>{pname}</strong></td><td class="r">BDT {uprice:,}</td><td class="r">{qty}</td><td class="r">BDT {sub:,}</td>
-    </tr>
-  </table>
-  <div style="display:flex; justify-content:space-between;">
-    <div><div class="stamp">{stamp_text}</div></div>
-    <table class="tot">
-      <tr><td>Subtotal:</td><td class="r">BDT {sub:,}</td></tr>
-      <tr><td>Delivery:</td><td class="r">BDT {deliv:,}</td></tr>
-      <tr class="grand"><td>Grand Total:</td><td class="r">BDT {tot:,}</td></tr>
-    </table>
-  </div>
-  <div class="foot">7-Day Easy Return Policy Applicable. Authorized by {cfg['admin_name']}.</div>
-  <button class="btn" onclick="window.print()">Print / Save PDF</button>
-</div>
-</body>
-</html>"""
-
-
-def re_invoice(order_row):
-    cfg = load_settings()
-    oid, otime, cname, phone, addr, pname, qty, tot, pay_method, _ = order_row
-    qty_int = int(qty) if str(qty).isdigit() else 1
-    is_dhaka = "dhaka" in addr.lower() or "ঢাকা" in addr
-    deliv = int(cfg["dhaka_fee"]) if is_dhaka else int(cfg["outside_fee"])
-    zone = "Inside Dhaka (24 Hrs)" if is_dhaka else "Outside Dhaka (3-4 Days)"
-    sub = max(int(tot) - deliv, 0)
-    uprice = int(sub / qty_int) if qty_int > 0 else sub
-    return build_invoice(oid, otime, cname, phone, addr, zone, pname, qty_int, uprice, sub, deliv, int(tot), pay_method)
-
-
-def save_order_to_csv(c_name, phone, address, p_name, qty="1", pay_method="Cash on Delivery", custom_delivery=None):
-    cfg = load_settings()
-    products = load_products()
-    unit_price = 0
-    for p in products:
-        if p[0].lower() in p_name.lower() or p_name.lower() in p[0].lower():
-            unit_price = int(p[1])
-            break
-    digits = re.sub(r"\D", "", str(qty)) or "1"
-    qty_int = int(digits)
-    is_dhaka = "dhaka" in address.lower() or "ঢাকা" in address
-    if custom_delivery is not None:
-        delivery = int(custom_delivery)
-        zone_label = "Showroom Pickup" if delivery == 0 else ("Inside Dhaka" if is_dhaka else "Outside Dhaka")
-    else:
-        delivery = int(cfg["dhaka_fee"]) if is_dhaka else int(cfg["outside_fee"])
-        zone_label = "Inside Dhaka (24 Hrs)" if is_dhaka else "Outside Dhaka (3-4 Days)"
-    subtotal = unit_price * qty_int
-    total_amt = subtotal + delivery if unit_price > 0 else 0
-    order_time = datetime.now().strftime("%d %b %Y, %I:%M %p")
-    order_id = f"TB-{int(time.time()) % 100000}"
-    existing = load_orders()
-    existing.append([order_id, order_time, c_name, phone, address, p_name, qty_int, total_amt, pay_method, "Processing"])
-    save_all_orders(existing)
-    inv_html = build_invoice(order_id, order_time, c_name, phone, address, zone_label, p_name, qty_int, unit_price, subtotal, delivery, total_amt, pay_method)
-    return order_id, total_amt, inv_html
-
-
-def get_orders_summary():
+def save_order(order_dict):
     orders = load_orders()
-    if not orders:
-        return "No orders placed yet."
-    return "\n".join(
-        f"- ID: {r[0]} | Name: {r[2]} | Phone: {r[3]} | Item: {r[5]} (x{r[6]}) | Bill: {r[7]} BDT ({r[8]}) | Status: {r[9]}"
-        for r in orders[-25:]
+    orders.append(order_dict)
+    save_all_orders(orders)
+
+def format_invoice(order, cfg):
+    return (
+        f"========================================\n"
+        f"          {cfg['store_name'].upper()} - INVOICE\n"
+        f"========================================\n"
+        f"Order ID   : {order['order_id']}\n"
+        f"Date       : {order['timestamp']}\n"
+        f"Status     : {order['status']}\n"
+        f"----------------------------------------\n"
+        f"Customer   : {order['customer_name']}\n"
+        f"Phone      : {order['phone']}\n"
+        f"Address    : {order['address']}\n"
+        f"----------------------------------------\n"
+        f"Items      : {order['items']}\n"
+        f"Total      : BDT {order['total_bdt']}\n"
+        f"Payment    : {order['payment_method']}\n"
+        f"TrxID      : {order['trx_id']}\n"
+        f"========================================\n"
+        f"Helpline: {cfg['phone']} | Thank you!"
     )
 
+def build_system_prompt(products, orders, cfg):
+    catalog_lines = "\n".join(
+        [f"- {p['name']} | Price: {p['price']:,} BDT | Status: {p['stock']}" for p in products]
+    )
+    order_lines = "\n".join(
+        [
+            f"- {o['order_id']} | Customer: {o['customer_name']} | Phone: {o['phone']} | "
+            f"Items: {o['items']} | Total: {o['total_bdt']} BDT | Payment: {o['payment_method']} | Status: {o['status']}"
+            for o in orders[-40:]
+        ]
+    ) or "No orders yet."
 
-if "admin_logged_in" not in st.session_state:
-    st.session_state.admin_logged_in = False
+    return f"""
+You are the official AI Sales & Order Assistant for **{cfg['store_name']}** in Bangladesh.
+Respond clearly, politely, and naturally in the exact language the customer uses (English, Bengali, or Banglish).
+
+### STORE INFORMATION
+- Showroom: {cfg['address']}
+- Hotline / WhatsApp: {cfg['phone']}
+- Delivery Charge: Inside Dhaka {cfg['delivery_dhaka']} BDT | Outside Dhaka {cfg['delivery_outside']} BDT
+- Payment Methods: Cash on Delivery (COD), bKash ({cfg['bkash']}), Nagad ({cfg['nagad']}), Card at Showroom
+
+### LIVE PRODUCT CATALOG
+{catalog_lines}
+
+### RECENT ORDERS (FOR ORDER TRACKING)
+{order_lines}
+
+### ORDER TAKING & TRACKING RULES
+1. **Product & Price Inquiries**: Answer accurately using ONLY the Live Product Catalog above. Never invent unverified models or prices.
+2. **Order Tracking**: If a user asks about an order ID (like TB-1042) or provides their phone number, check the Recent Orders list and share the exact status, items, and total amount.
+3. **Placing an Order**: Collect these 4 required details before confirming:
+   - Product name & quantity
+   - Customer's full name
+   - Active Bangladeshi mobile number (01XXXXXXXXX)
+   - Full delivery address (and whether Inside or Outside Dhaka)
+   - Preferred payment method (COD, bKash, or Nagad) — if bKash/Nagad, ask for Transaction ID (TrxID) or mark as "Pending Payment" if they wish to pay later.
+4. **Order Confirmation Output**: Once you have all required details and confirm the order, output this exact hidden tag at the VERY END of your response (do not explain the tag to the user):
+   <NEW_ORDER>{{"customer_name": "...", "phone": "...", "address": "...", "items": "...", "total_bdt": 135060, "payment_method": "COD", "trx_id": "N/A"}}</NEW_ORDER>
+   (Calculate `total_bdt` accurately = product price(s) + delivery charge).
+"""
+
+def process_order_tag(reply_text):
+    match = re.search(r"<NEW_ORDER>(.*?)</NEW_ORDER>", reply_text, re.DOTALL)
+    clean_text = re.sub(r"<NEW_ORDER>.*?</NEW_ORDER>", "", reply_text, flags=re.DOTALL).strip()
+    if not match:
+        return clean_text, None
+    try:
+        data = json.loads(match.group(1).strip())
+        existing = load_orders()
+        order_id = f"TB-{1001 + len(existing)}"
+        order_record = {
+            "order_id": order_id,
+            "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M"),
+            "customer_name": str(data.get("customer_name", "Customer")),
+            "phone": str(data.get("phone", "")),
+            "address": str(data.get("address", "")),
+            "items": str(data.get("items", "")),
+            "total_bdt": str(data.get("total_bdt", 0)),
+            "payment_method": str(data.get("payment_method", "COD")),
+            "trx_id": str(data.get("trx_id", "N/A")),
+            "status": "Confirmed",
+        }
+        save_order(order_record)
+        return clean_text, order_record
+    except Exception:
+        return clean_text, None
 
 cfg = load_settings()
+products = load_products()
+orders = load_orders()
 
+# --- SIDEBAR ---
+with st.sidebar:
+    st.markdown(f"### {cfg['store_name']}")
+    st.caption(f"Hotline: {cfg['phone']}")
+    st.divider()
+    st.markdown("#### Payment Channels")
+    st.markdown(f"**bKash:** `{cfg['bkash']}`")
+    st.markdown(f"**Nagad:** `{cfg['nagad']}`")
+    st.markdown("**COD / Card:** Available")
+    st.divider()
+    st.markdown("#### Live Catalog")
+    for p in products:
+        badge = "In Stock" if p["stock"] == "In Stock" else "Out of Stock"
+        st.markdown(f"**{p['name']}** — BDT {p['price']:,} `[{badge}]`")
+    st.divider()
+
+    with st.expander("Scan QR / Install App"):
+        app_link = cfg.get("app_url", DEFAULT_APP_URL).strip() or DEFAULT_APP_URL
+        qr_bytes = generate_qr_bytes(app_link)
+        st.image(qr_bytes, caption="Scan with Phone Camera", use_container_width=True)
+        apk_link = cfg.get("apk_url", "").strip()
+        if apk_link:
+            st.link_button("Download Android APK", apk_link, use_container_width=True)
+        st.markdown(
+            "**Install on Phone / PC:**\n"
+            "- **Android (Chrome):** Menu `⋮` → *Add to Home screen*\n"
+            "- **iPhone (Safari):** Share `↑` → *Add to Home Screen*\n"
+            "- **Mac (Safari):** *File* → *Add to Dock...*\n"
+            "- **Windows (Chrome/Edge):** Address bar *Install* icon"
+        )
+
+# --- HERO HEADER ---
 st.markdown(f"""
 <div class="hero">
-  <h1>TECHBAZAR BD — AI COMMERCE SUITE</h1>
-  <p>Showroom: {cfg['showroom']} | Hotline: {cfg['hotline']} | Delivery: {cfg['dhaka_fee']} BDT (Dhaka) / {cfg['outside_fee']} BDT (Outside) | COD, bKash, Nagad & Card</p>
+    <h1>{cfg['store_name'].upper()} — AI COMMERCE SUITE</h1>
+    <p>Showroom: {cfg['address']} | Hotline: {cfg['phone']} | Delivery: {cfg['delivery_dhaka']} BDT (Dhaka) / {cfg['delivery_outside']} BDT (Outside) | COD, bKash, Nagad & Card</p>
 </div>
 """, unsafe_allow_html=True)
-
-with st.sidebar:
-    st.subheader("Store Control")
-    if st.session_state.admin_logged_in:
-        st.success(f"Logged in: {cfg['admin_name']}")
-        if st.button("Lock & Logout", use_container_width=True):
-            st.session_state.admin_logged_in = False
-            st.rerun()
-    else:
-        st.info("Admin Session: LOCKED")
-
-    if st.button("Reset Chat", use_container_width=True):
-        st.session_state.messages = []
-        st.session_state.last_invoice = None
-        st.rerun()
-
-    st.divider()
-    st.subheader("Payment Channels")
-    st.caption(f"**bKash:** `{cfg['bkash_no']}`")
-    st.caption(f"**Nagad:** `{cfg['nagad_no']}`")
-    st.caption("**COD / Card:** Available")
-
-    st.divider()
-    st.subheader("Live Catalog")
-    for item in load_products():
-        st.caption(f"**{item[0]}** — BDT {int(item[1]):,} `[{item[2]}]`")
-
-    st.divider()
-    with st.expander("Install App (All Devices)"):
-        st.markdown("""
-        **Android (Chrome):** Menu (`⋮`) -> **Install App**  
-        **iPhone / iPad (Safari):** Share -> **Add to Home Screen**  
-        **Windows (Chrome/Edge):** Address bar -> **Install (`⊕`)**  
-        **Mac (Safari):** Menu -> **File** -> **Add to Dock**
-        """)
-        if cfg.get("apk_url"):
-            st.link_button("Download Android APK", cfg["apk_url"], use_container_width=True)
-
 
 tab_chat, tab_admin = st.tabs(["Customer AI Concierge", "Executive Admin Portal"])
 
-with tab_admin:
-    if not st.session_state.admin_logged_in:
-        _, col_mid, _ = st.columns([1, 1.3, 1])
-        with col_mid:
-            st.markdown("""
-            <div class="login-box">
-              <h3 style="color:#818cf8; margin:0;">EXECUTIVE ADMIN GATEWAY</h3>
-              <p style="color:#94a3b8; font-size:13px;">Enter password to access revenue analytics, manual POS orders, inventory, and store settings.</p>
-            </div>
-            """, unsafe_allow_html=True)
-            with st.form("login_form"):
-                pwd = st.text_input("Administrator Password", type="password", placeholder="admin123")
-                if st.form_submit_button("Unlock Executive Dashboard", use_container_width=True):
-                    if pwd == ADMIN_PASSWORD:
-                        st.session_state.admin_logged_in = True
-                        st.rerun()
-                    else:
-                        st.error("Invalid Administrator Password!")
-    else:
-        all_orders = load_orders()
-        products_list = load_products()
-        valid_orders = [o for o in all_orders if o[9] != "Cancelled"]
-        total_rev = sum(o[7] for o in valid_orders)
-        avg_ord = int(total_rev / len(valid_orders)) if valid_orders else 0
-        dig_cnt = sum(1 for o in valid_orders if "cash" not in o[8].lower() and "cod" not in o[8].lower())
-
-        k1, k2, k3, k4 = st.columns(4)
-        k1.metric("Total Orders", f"{len(all_orders)}")
-        k2.metric("Net Revenue", f"BDT {total_rev:,}")
-        k3.metric("Avg Order Value", f"BDT {avg_ord:,}")
-        k4.metric("Digital Payments", f"{dig_cnt} / {len(valid_orders)}")
-
-        sub1, sub2, sub3, sub4 = st.tabs(["Analytics", "Orders & POS Entry", "Inventory Studio", "Store & Payment Settings"])
-
-        with sub1:
-            if valid_orders:
-                c1, c2 = st.columns([1.5, 1])
-                with c1:
-                    st.markdown("#### Revenue by Product (BDT)")
-                    p_sales = {}
-                    for o in valid_orders:
-                        p_sales[o[5]] = p_sales.get(o[5], 0) + o[7]
-                    st.bar_chart(p_sales)
-                with c2:
-                    st.markdown("#### Payment Methods")
-                    pay_map = {}
-                    for o in valid_orders:
-                        pay_map[o[8]] = pay_map.get(o[8], 0) + 1
-                    st.bar_chart(pay_map)
-            else:
-                st.info("No orders yet to display analytics.")
-
-        with sub2:
-            with st.expander("+ Create Manual / Direct Walk-in Order (POS)", expanded=False):
-                with st.form("manual_order_form"):
-                    m1, m2, m3 = st.columns(3)
-                    mc_name = m1.text_input("Customer Name", placeholder="Rahim Uddin")
-                    mc_phone = m2.text_input("Customer Phone", placeholder="017XXXXXXXX")
-                    mc_addr = m3.text_input("Delivery Address", placeholder="Dhanmondi, Dhaka")
-
-                    m4, m5, m6, m7 = st.columns(4)
-                    in_stock_items = [p[0] for p in products_list if p[2] == "In Stock"] or [p[0] for p in products_list]
-                    mc_prod = m4.selectbox("Product", in_stock_items)
-                    mc_qty = m5.number_input("Quantity", min_value=1, value=1)
-                    mc_pay = m6.selectbox("Payment Method", ["Cash on Delivery", "bKash", "Nagad", "Card", "Cash (Showroom)"])
-                    mc_zone = m7.selectbox("Delivery Charge", [f"Inside Dhaka ({cfg['dhaka_fee']} BDT)", f"Outside Dhaka ({cfg['outside_fee']} BDT)", "Showroom Pickup (0 BDT)"])
-
-                    if st.form_submit_button("Confirm Direct Order & Generate Invoice", use_container_width=True):
-                        if mc_name.strip() and mc_phone.strip():
-                            fee = 0 if "Pickup" in mc_zone else (int(cfg["dhaka_fee"]) if "Inside" in mc_zone else int(cfg["outside_fee"]))
-                            new_id, new_tot, _ = save_order_to_csv(mc_name.strip(), mc_phone.strip(), mc_addr.strip() or "Showroom", mc_prod, mc_qty, mc_pay, custom_delivery=fee)
-                            st.success(f"Direct Order `{new_id}` created! Total: BDT {new_tot:,}")
-                            st.rerun()
-                        else:
-                            st.error("Please enter Customer Name and Phone Number.")
-
-            f1, f2 = st.columns([2, 1])
-            q_search = f1.text_input("Search Order ID, Name, Phone", placeholder="TB-...")
-            st_filt = f2.selectbox("Filter Status", ["All", "Processing", "Shipped", "Delivered", "Cancelled"])
-            f_orders = [
-                o for o in reversed(all_orders)
-                if q_search.lower() in f"{o[0]} {o[2]} {o[3]} {o[5]}".lower()
-                and (st_filt == "All" or o[9] == st_filt)
-            ]
-            if f_orders:
-                st.dataframe(
-                    [{"ID": o[0], "Date": o[1], "Customer": o[2], "Phone": o[3], "Item": f"{o[5]} (x{o[6]})", "Bill": o[7], "Payment": o[8], "Status": o[9]} for o in f_orders],
-                    use_container_width=True, hide_index=True
-                )
-                u1, u2 = st.columns(2)
-                oids = [o[0] for o in reversed(all_orders)]
-                with u1:
-                    st.markdown("##### Update Delivery Status")
-                    sel_id = st.selectbox("Order ID", oids, key="u_id")
-                    idx = next(i for i, o in enumerate(all_orders) if o[0] == sel_id)
-                    sts = ["Processing", "Shipped", "Delivered", "Cancelled"]
-                    new_s = st.selectbox("New Status", sts, index=sts.index(all_orders[idx][9]) if all_orders[idx][9] in sts else 0)
-                    if st.button("Save Status", use_container_width=True):
-                        all_orders[idx][9] = new_s
-                        save_all_orders(all_orders)
-                        st.success(f"Updated {sel_id} to {new_s}!")
-                        st.rerun()
-                with u2:
-                    st.markdown("##### Re-Download Invoice")
-                    inv_id = st.selectbox("Select Order", oids, key="i_id")
-                    t_ord = next(o for o in all_orders if o[0] == inv_id)
-                    st.download_button(f"Download {inv_id} Invoice", re_invoice(t_ord), f"{inv_id}_invoice.html", "text/html", use_container_width=True)
-            else:
-                st.info("No matching orders.")
-
-        with sub3:
-            p1, p2, p3 = st.columns(3)
-            with p1:
-                st.markdown("##### Add Product")
-                nn = st.text_input("Name", placeholder="Pixel 10 Pro")
-                np = st.number_input("Price", min_value=100, step=500, value=60000)
-                ns = st.selectbox("Status", ["In Stock", "Out of Stock"])
-                if st.button("Add Item", use_container_width=True) and nn.strip():
-                    products_list.append([nn.strip(), str(int(np)), ns])
-                    save_products(products_list)
-                    st.rerun()
-            with p2:
-                st.markdown("##### Edit Product")
-                pnames = [p[0] for p in products_list]
-                sp = st.selectbox("Product", pnames)
-                p_idx = pnames.index(sp)
-                up = st.number_input("New Price", min_value=100, step=500, value=int(products_list[p_idx][1]))
-                us = st.selectbox("New Stock", ["In Stock", "Out of Stock"], index=0 if products_list[p_idx][2] == "In Stock" else 1)
-                if st.button("Update Item", use_container_width=True):
-                    products_list[p_idx] = [sp, str(int(up)), us]
-                    save_products(products_list)
-                    st.rerun()
-            with p3:
-                st.markdown("##### Delete Product")
-                dp = st.selectbox("Remove Item", pnames, key="dp_key")
-                if st.button("Delete Item", use_container_width=True) and len(products_list) > 1:
-                    save_products([p for p in products_list if p[0] != dp])
-                    st.rerun()
-
-        with sub4:
-            st.markdown("#### Admin Profile, Payment Numbers, Delivery Charges & App Link")
-            with st.form("store_settings_form"):
-                s1, s2 = st.columns(2)
-                in_admin = s1.text_input("Admin / Owner Name (Appears on Invoices)", value=cfg["admin_name"])
-                in_hotline = s2.text_input("Store Hotline Number", value=cfg["hotline"])
-                in_showroom = st.text_input("Showroom Address", value=cfg["showroom"])
-
-                s3, s4 = st.columns(2)
-                in_bkash = s3.text_input("bKash Merchant / Personal Number", value=cfg["bkash_no"])
-                in_nagad = s4.text_input("Nagad Merchant / Personal Number", value=cfg["nagad_no"])
-
-                s5, s6 = st.columns(2)
-                in_dhaka = s5.number_input("Inside Dhaka Delivery Charge (BDT)", min_value=0, step=10, value=int(cfg["dhaka_fee"]))
-                in_outside = s6.number_input("Outside Dhaka Delivery Charge (BDT)", min_value=0, step=10, value=int(cfg["outside_fee"]))
-
-                in_apk = st.text_input("Android APK / Direct App Download URL (Optional - Google Drive Link)", value=cfg.get("apk_url", ""), placeholder="https://drive.google.com/...")
-
-                if st.form_submit_button("Save Store & Payment Settings", use_container_width=True):
-                    save_settings({
-                        "admin_name": in_admin.strip(),
-                        "hotline": in_hotline.strip(),
-                        "showroom": in_showroom.strip(),
-                        "bkash_no": in_bkash.strip(),
-                        "nagad_no": in_nagad.strip(),
-                        "dhaka_fee": int(in_dhaka),
-                        "outside_fee": int(in_outside),
-                        "apk_url": in_apk.strip(),
-                    })
-                    st.success("Store settings, payment numbers, delivery charges, and app download link updated!")
-                    st.rerun()
-
-
+# ==========================================
+# TAB 1: CUSTOMER AI CONCIERGE
+# ==========================================
 with tab_chat:
-    cat_text = "\n".join(f"{i+1}. {p[0]} - {int(p[1]):,} BDT ({p[2]})" for i, p in enumerate(load_products()))
-    BOT_RULES = (
-        f"You are a sales assistant for 'TechBazar BD' (Managed by {cfg['admin_name']}). "
-        f"Showroom: {cfg['showroom']}. Hotline: {cfg['hotline']}. "
-        f"Delivery: {cfg['dhaka_fee']} BDT inside Dhaka (24h), {cfg['outside_fee']} BDT outside Dhaka. 7-day return. "
-        f"Payment methods: COD, bKash ({cfg['bkash_no']}), Nagad ({cfg['nagad_no']}), Card.\n\n"
-        f"CATALOG:\n{cat_text}\n\nRECENT ORDERS:\n{get_orders_summary()}\n\n"
-        "RULES:\n"
-        "- Only sell 'In Stock' items. Ask for Name, Phone, Address, and Payment Method (share bKash/Nagad number if customer asks to pay digitally).\n"
-        "- When all 4 are given, confirm politely AND end with:\n"
-        "[ORDER_CONFIRMED | Name: <Name> | Phone: <Phone> | Address: <Address> | Product: <Product> | Qty: <Qty> | Payment: <Payment>]\n"
-        "- For tracking, check RECENT ORDERS and tell the exact Status.\n"
-        "- Reply in customer's language (Bangla, English, or Banglish)."
-    )
-
     if "messages" not in st.session_state:
-        st.session_state.messages = []
-    if "last_invoice" not in st.session_state:
-        st.session_state.last_invoice = None
+        st.session_state.messages = [
+            {
+                "role": "assistant",
+                "content": f"Assalamu Alaikum! Welcome to **{cfg['store_name']}**. Ask me about product prices, stock availability, place an order, or share your Order ID (e.g., `TB-1001`) to track your delivery.",
+            }
+        ]
 
-    for msg in st.session_state.messages:
+    for idx, msg in enumerate(st.session_state.messages):
         with st.chat_message(msg["role"]):
             st.markdown(msg["content"])
-
-    if st.session_state.last_invoice:
-        st.download_button(
-            "Download Official Invoice (HTML / PDF Print)",
-            st.session_state.last_invoice["html"],
-            f"{st.session_state.last_invoice['id']}_invoice.html",
-            "text/html"
-        )
+            if msg.get("order"):
+                ord_data = msg["order"]
+                with st.expander(f"Digital Receipt — {ord_data['order_id']}", expanded=True):
+                    st.code(format_invoice(ord_data, cfg), language="text")
+                    st.download_button(
+                        label="Download Invoice (.txt)",
+                        data=format_invoice(ord_data, cfg),
+                        file_name=f"{ord_data['order_id']}_Invoice.txt",
+                        mime="text/plain",
+                        key=f"dl_{idx}_{ord_data['order_id']}",
+                    )
 
     if prompt := st.chat_input("Ask price, place order, or track by Order ID..."):
         st.session_state.messages.append({"role": "user", "content": prompt})
         with st.chat_message("user"):
             st.markdown(prompt)
 
-        history = [
-            types.Content(role=("user" if m["role"] == "user" else "model"), parts=[types.Part.from_text(text=m["content"])])
-            for m in st.session_state.messages
-        ]
-
-        with st.chat_message("assistant"):
-            reply_text = None
-            last_err = ""
-            for m_name in ["gemini-3.8-flash", "gemini-2.5-flash"]:
+        api_key = st.secrets.get("GEMINI_API_KEY", os.environ.get("GEMINI_API_KEY", ""))
+        if not api_key:
+            st.error("GEMINI_API_KEY is missing in Streamlit Secrets.")
+        else:
+            with st.chat_message("assistant"):
+                placeholder = st.empty()
+                full_reply = ""
                 try:
-                    res = client.models.generate_content(
-                        model=m_name, contents=history, config=types.GenerateContentConfig(system_instruction=BOT_RULES)
-                    )
-                    reply_text = res.text
-                    break
-                except Exception as e:
-                    last_err = str(e)
-                    time.sleep(1)
+                    client = genai.Client(api_key=api_key)
+                    contents = []
+                    for m in st.session_state.messages[-12:]:
+                        role = "user" if m["role"] == "user" else "model"
+                        contents.append(
+                            types.Content(role=role, parts=[types.Part.from_text(text=m["content"])])
+                        )
 
-            if reply_text:
-                pat = r"\[ORDER_CONFIRMED\s*\|\s*Name:\s*(.*?)\s*\|\s*Phone:\s*(.*?)\s*\|\s*Address:\s*(.*?)\s*\|\s*Product:\s*(.*?)\s*\|\s*Qty:\s*(.*?)\s*\|\s*Payment:\s*(.*?)\]"
-                match = re.search(pat, reply_text)
-                clean = re.sub(r"\[ORDER_CONFIRMED.*?\]", "", reply_text).strip()
-                if match:
-                    cn, cp, ca, cpr, cq, cpay = match.groups()
-                    nid, tbdt, ihtml = save_order_to_csv(cn, cp, ca, cpr, cq, cpay)
-                    clean += f"\n\n**Order ID:** `{nid}` | **Total Bill:** `BDT {tbdt:,}` | **Payment:** `{cpay}`"
-                    st.session_state.last_invoice = {"id": nid, "html": ihtml}
-                st.markdown(clean)
-                st.session_state.messages.append({"role": "assistant", "content": clean})
-                if match:
-                    st.rerun()
+                    sys_prompt = build_system_prompt(load_products(), load_orders(), load_settings())
+                    response = client.models.generate_content_stream(
+                        model="gemini-2.5-flash",
+                        contents=contents,
+                        config=types.GenerateContentConfig(
+                            system_instruction=sys_prompt,
+                            temperature=0.3,
+                        ),
+                    )
+                    for chunk in response:
+                        if chunk.text:
+                            full_reply += chunk.text
+                            preview = re.sub(r"<NEW_ORDER>.*", "", full_reply, flags=re.DOTALL)
+                            placeholder.markdown(preview + "▌")
+
+                    clean_reply, new_order = process_order_tag(full_reply)
+                    placeholder.markdown(clean_reply)
+
+                    msg_entry = {"role": "assistant", "content": clean_reply}
+                    if new_order:
+                        msg_entry["order"] = new_order
+                        st.success(f"Order Confirmed! Your Order ID is **{new_order['order_id']}**.")
+                        with st.expander(f"Digital Receipt — {new_order['order_id']}", expanded=True):
+                            st.code(format_invoice(new_order, cfg), language="text")
+                            st.download_button(
+                                label="Download Invoice (.txt)",
+                                data=format_invoice(new_order, cfg),
+                                file_name=f"{new_order['order_id']}_Invoice.txt",
+                                mime="text/plain",
+                                key=f"dl_live_{new_order['order_id']}",
+                            )
+
+                    st.session_state.messages.append(msg_entry)
+                except Exception as e:
+                    st.error(f"AI Connection Error: {e}")
+
+# ==========================================
+# TAB 2: EXECUTIVE ADMIN PORTAL
+# ==========================================
+with tab_admin:
+    if "admin_logged_in" not in st.session_state:
+        st.session_state.admin_logged_in = False
+
+    if not st.session_state.admin_logged_in:
+        _, col_mid, _ = st.columns([1, 1.4, 1])
+        with col_mid:
+            st.markdown("""
+            <div class="login-box">
+                <h3 style="color:#818cf8; margin-bottom:6px;">Executive Admin Access</h3>
+                <p style="color:#94a3b8; font-size:13px;">Sign in to manage orders, inventory, QR code & store settings</p>
+            </div>
+            """, unsafe_allow_html=True)
+            with st.form("admin_login_form"):
+                pwd = st.text_input("Admin Password", type="password", placeholder="Enter admin password")
+                submitted = st.form_submit_button("Unlock Portal", use_container_width=True)
+                if submitted:
+                    expected_pwd = st.secrets.get("ADMIN_PASSWORD", "admin123")
+                    if pwd == expected_pwd:
+                        st.session_state.admin_logged_in = True
+                        st.rerun()
+                    else:
+                        st.error("Incorrect password.")
+    else:
+        top_l, top_r = st.columns([5, 1])
+        with top_l:
+            st.markdown(f"### {cfg['store_name']} — Management Dashboard")
+        with top_r:
+            if st.button("Logout", use_container_width=True):
+                st.session_state.admin_logged_in = False
+                st.rerun()
+
+        orders = load_orders()
+        products = load_products()
+
+        confirmed_rev = sum(
+            int(float(o.get("total_bdt", 0)))
+            for o in orders
+            if o.get("status") != "Cancelled"
+        )
+        pending_count = sum(1 for o in orders if o.get("status") in ["Confirmed", "Processing"])
+        in_stock_count = sum(1 for p in products if p["stock"] == "In Stock")
+
+        m1, m2, m3, m4 = st.columns(4)
+        m1.metric("Total Orders", len(orders))
+        m2.metric("Active Revenue", f"BDT {confirmed_rev:,}")
+        m3.metric("Pending Fulfillment", pending_count)
+        m4.metric("Models In Stock", f"{in_stock_count}/{len(products)}")
+
+        st.divider()
+        sub_orders, sub_inv, sub_qr, sub_settings = st.tabs([
+            "Orders & Fulfillment",
+            "Inventory & Pricing",
+            "QR Code Generator",
+            "Store & Payment Settings"
+        ])
+
+        # --- SUB-TAB 1: ORDERS & FULFILLMENT ---
+        with sub_orders:
+            if not orders:
+                st.info("No customer orders recorded yet.")
             else:
-                st.error(f"Server busy: {last_err}")
+                st.dataframe(list(reversed(orders)), use_container_width=True)
+                st.markdown("#### Update Order Status & Print Invoice")
+                order_ids = [o["order_id"] for o in reversed(orders)]
+                c1, c2, c3 = st.columns([2, 2, 1])
+                with c1:
+                    sel_id = st.selectbox("Select Order ID", order_ids)
+                selected_order = next((o for o in orders if o["order_id"] == sel_id), None)
+                statuses = ["Confirmed", "Processing", "Shipped", "Delivered", "Cancelled"]
+                cur_idx = statuses.index(selected_order["status"]) if selected_order and selected_order["status"] in statuses else 0
+                with c2:
+                    new_status = st.selectbox("New Status", statuses, index=cur_idx)
+                with c3:
+                    st.write("")
+                    st.write("")
+                    if st.button("Update Status", use_container_width=True):
+                        for o in orders:
+                            if o["order_id"] == sel_id:
+                                o["status"] = new_status
+                        save_all_orders(orders)
+                        st.success(f"Updated {sel_id} to {new_status}")
+                        st.rerun()
+
+                if selected_order:
+                    st.download_button(
+                        label=f"Download {sel_id} Customer Invoice",
+                        data=format_invoice(selected_order, cfg),
+                        file_name=f"{sel_id}_Invoice.txt",
+                        mime="text/plain",
+                    )
+
+        # --- SUB-TAB 2: INVENTORY & PRICING ---
+        with sub_inv:
+            st.markdown("#### Add New Product")
+            with st.form("add_prod_form", clear_on_submit=True):
+                ac1, ac2, ac3, ac4 = st.columns([3, 2, 2, 1.5])
+                with ac1:
+                    n_name = st.text_input("Model Name", placeholder="e.g. Pixel 10 Pro (256GB)")
+                with ac2:
+                    n_price = st.number_input("Price (BDT)", min_value=100, step=500, value=50000)
+                with ac3:
+                    n_stock = st.selectbox("Availability", ["In Stock", "Out of Stock"])
+                with ac4:
+                    st.write("")
+                    st.write("")
+                    add_btn = st.form_submit_button("Add Item", use_container_width=True)
+                if add_btn and n_name.strip():
+                    products.append({"name": n_name.strip(), "price": int(n_price), "stock": n_stock})
+                    save_products(products)
+                    st.success(f"Added {n_name.strip()}!")
+                    st.rerun()
+
+            st.markdown("#### Edit Existing Catalog")
+            for idx, item in enumerate(products):
+                ec1, ec2, ec3, ec4 = st.columns([3, 2, 2, 1.5])
+                with ec1:
+                    u_name = st.text_input("Name", value=item["name"], key=f"pn_{idx}", label_visibility="collapsed")
+                with ec2:
+                    u_price = st.number_input("Price", value=int(item["price"]), step=500, key=f"pp_{idx}", label_visibility="collapsed")
+                with ec3:
+                    u_stock = st.selectbox(
+                        "Stock",
+                        ["In Stock", "Out of Stock"],
+                        index=0 if item["stock"] == "In Stock" else 1,
+                        key=f"ps_{idx}",
+                        label_visibility="collapsed",
+                    )
+                with ec4:
+                    b1, b2 = st.columns(2)
+                    with b1:
+                        if st.button("Save", key=f"save_{idx}"):
+                            products[idx] = {"name": u_name.strip(), "price": int(u_price), "stock": u_stock}
+                            save_products(products)
+                            st.toast("Saved!")
+                            st.rerun()
+                    with b2:
+                        if st.button("Del", key=f"del_{idx}"):
+                            products.pop(idx)
+                            save_products(products)
+                            st.rerun()
+
+        # --- SUB-TAB 3: QR CODE GENERATOR ---
+        with sub_qr:
+            st.markdown("#### Printable Store QR Code (For Showroom, Banner & Packaging)")
+            ql, qr_col = st.columns([2, 1.2])
+            with ql:
+                qr_target_url = st.text_input(
+                    "QR Code Destination Link (Your App URL)",
+                    value=cfg.get("app_url", DEFAULT_APP_URL),
+                )
+                st.info(
+                    "**How to use this QR Code:**\n"
+                    "1. Click **Download Printable QR Code (PNG)** on the right.\n"
+                    "2. Print it on a sticker or standee for your Dhanmondi showroom desk.\n"
+                    "3. Add it to your Facebook posts, visiting cards, and delivery boxes so customers can scan and order instantly."
+                )
+                if st.button("Save Default QR Link"):
+                    cfg["app_url"] = qr_target_url.strip() or DEFAULT_APP_URL
+                    save_settings(cfg)
+                    st.success("Default QR link updated!")
+                    st.rerun()
+            with qr_col:
+                final_qr_url = qr_target_url.strip() or DEFAULT_APP_URL
+                qr_png = generate_qr_bytes(final_qr_url)
+                st.image(qr_png, caption=f"{cfg['store_name']} QR Code", width=240)
+                st.download_button(
+                    label="Download Printable QR Code (PNG)",
+                    data=qr_png,
+                    file_name="TechBazar_BD_QR_Code.png",
+                    mime="image/png",
+                    use_container_width=True,
+                )
+
+        # --- SUB-TAB 4: STORE & PAYMENT SETTINGS ---
+        with sub_settings:
+            st.markdown("#### Update Store Profile, Payment Numbers, Delivery Charges & App Link")
+            with st.form("settings_form"):
+                sc1, sc2 = st.columns(2)
+                with sc1:
+                    s_name = st.text_input("Store Name (Appears on Invoices)", value=cfg["store_name"])
+                    s_phone = st.text_input("Store Hotline Number", value=cfg["phone"])
+                    s_bkash = st.text_input("bKash Merchant / Personal Number", value=cfg["bkash"])
+                    s_dhaka = st.number_input("Inside Dhaka Delivery Charge (BDT)", value=int(cfg["delivery_dhaka"]), step=10)
+                with sc2:
+                    s_addr = st.text_input("Showroom Address", value=cfg["address"])
+                    s_nagad = st.text_input("Nagad Merchant / Personal Number", value=cfg["nagad"])
+                    s_outside = st.number_input("Outside Dhaka Delivery Charge (BDT)", value=int(cfg["delivery_outside"]), step=10)
+                    s_app_url = st.text_input("Live App Web Link (For QR Code)", value=cfg.get("app_url", DEFAULT_APP_URL))
+
+                s_apk = st.text_input(
+                    "Android APK / Direct App Download URL (Optional - Google Drive Link)",
+                    value=cfg.get("apk_url", ""),
+                    placeholder="https://drive.google.com/...",
+                )
+
+                if st.form_submit_button("Save Store & Payment Settings", use_container_width=True):
+                    cfg.update({
+                        "store_name": s_name.strip(),
+                        "address": s_addr.strip(),
+                        "phone": s_phone.strip(),
+                        "bkash": s_bkash.strip(),
+                        "nagad": s_nagad.strip(),
+                        "delivery_dhaka": int(s_dhaka),
+                        "delivery_outside": int(s_outside),
+                        "app_url": s_app_url.strip() or DEFAULT_APP_URL,
+                        "apk_url": s_apk.strip(),
+                    })
+                    save_settings(cfg)
+                    st.success("Store settings & QR link updated!")
+                    st.rerun()
