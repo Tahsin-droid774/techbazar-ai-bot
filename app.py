@@ -1,250 +1,186 @@
-import os
-import io
-import json
+import os, io, json
 import streamlit as st
 import qrcode
 from PIL import Image
 from google import genai
 from google.genai import types
 
-st.set_page_config(
-    page_title="OmniMind AI | Universal Knowledge & Vision Engine",
-    page_icon="🧠",
-    layout="wide",
-)
+st.set_page_config(page_title="OmniMind AI", page_icon="🧠", layout="wide")
 
 st.markdown("""
 <style>
-.stApp {
-    background: radial-gradient(circle at 15% 15%, #1e1b4b 0%, #090d16 50%, #020617 100%);
-    color: #f8fafc;
-}
-.hero {
-    background: linear-gradient(125deg, #312e81 0%, #0f172a 60%, #164e63 100%);
-    border: 1px solid #6366f1;
-    border-radius: 18px;
-    padding: 22px 28px;
-    margin-bottom: 18px;
-}
-.hero h1 { margin: 0; font-size: 30px; color: #a5b4fc; }
-.hero p { margin: 6px 0 0; font-size: 14px; color: #cbd5e1; }
-.card {
-    background: #1e293b;
-    border: 1px solid #334155;
-    border-radius: 14px;
-    padding: 16px;
-}
+.stApp { background: linear-gradient(135deg, #090d16 0%, #1e1b4b 100%); color: #f8fafc; }
+.hero { background: #1e293b; border: 1px solid #6366f1; border-radius: 16px; padding: 20px; margin-bottom: 16px; }
+.hero h1 { margin: 0; color: #a5b4fc; font-size: 28px; }
+.hero p { margin: 4px 0 0; color: #cbd5e1; font-size: 13px; }
 </style>
 """, unsafe_allow_html=True)
 
-SETTINGS_FILE = "app_config.json"
-DEFAULT_APP_URL = "https://techbazar-ai-bot-8wpxyga9ggtwjdccat2kmb.streamlit.app"
+CFG_FILE = "app_config.json"
+DEFAULT_URL = "https://techbazar-ai-bot-8wpxyga9ggtwjdccat2kmb.streamlit.app"
 
-DEFAULT_CONFIG = {
-    "app_name": "OmniMind AI",
-    "tagline": "One Platform. Every Answer. Ask Anything in English, Bengali, or Banglish.",
-    "app_url": DEFAULT_APP_URL,
-}
-
-EXPERT_MODES = {
-    "All-in-One Universal Genius": (
-        "You are OmniMind AI, an all-knowing universal AI engine. "
-        "Ensure NO user ever leaves without a clear, complete, and accurate answer. "
-        "Answer ANY topic: science, coding, study, math, news, writing, or daily life. "
-        "Use live Google Search for current facts. Reply in the user's language."
-    ),
-    "Study & Exam Tutor": (
-        "You are an expert academic tutor. Explain topics step-by-step with "
-        "clear derivations, simple analogies, and practice examples."
-    ),
-    "Code & Software Architect": (
-        "You are a Principal Software Engineer. Write clean, bug-free code "
-        "with complexity analysis and clear debugging steps."
-    ),
-    "Math & Logic Solver": (
-        "You are a precision Math & Logic Engine. Solve problems step-by-step "
-        "and verify the final answer clearly."
-    ),
-    "Essay, Email & Content Writer": (
-        "You are an expert writer and translator. Draft polished essays, emails, "
-        "CVs, and summaries in English, Bengali, or Banglish."
-    ),
-}
-
-def load_config():
-    if os.path.exists(SETTINGS_FILE):
+def load_cfg():
+    if os.path.exists(CFG_FILE):
         try:
-            with open(SETTINGS_FILE, "r", encoding="utf-8") as f:
-                data = json.load(f)
-                for k, v in DEFAULT_CONFIG.items():
-                    if k not in data:
-                        data[k] = v
-                return data
+            with open(CFG_FILE, "r") as f:
+                return json.load(f)
         except Exception:
             pass
-    save_config(DEFAULT_CONFIG)
-    return DEFAULT_CONFIG.copy()
+    return {"name": "OmniMind AI", "tag": "One Platform. Every Answer. Ask Anything!", "url": DEFAULT_URL}
 
-def save_config(cfg):
-    with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
-        json.dump(cfg, f, indent=2)
+def save_cfg(c):
+    with open(CFG_FILE, "w") as f:
+        json.dump(c, f)
 
-def generate_qr_bytes(url):
-    qr = qrcode.QRCode(version=1, box_size=10, border=2)
+def make_qr(url):
+    qr = qrcode.QRCode(version=1, box_size=8, border=2)
     qr.add_data(url)
     qr.make(fit=True)
-    img = qr.make_image(fill_color="#0f172a", back_color="#ffffff")
     buf = io.BytesIO()
-    img.save(buf, format="PNG")
+    qr.make_image(fill_color="black", back_color="white").save(buf, format="PNG")
     return buf.getvalue()
 
-def get_welcome(name):
-    return (
-        f"Welcome to **{name}** — your all-in-one Universal AI Engine.\n\n"
-        "Ask me **anything** in English, বাংলা, or Banglish—study, coding, math, "
-        "live world news, or upload any **Photo, PDF, or Code file** from the sidebar!"
-    )
-
-def get_api_key():
+def get_key():
     try:
-        if "GEMINI_API_KEY" in st.secrets:
-            return str(st.secrets["GEMINI_API_KEY"]).strip()
+        return str(st.secrets["GEMINI_API_KEY"]).strip()
     except Exception:
-        pass
-    return os.environ.get("GEMINI_API_KEY", "").strip()
+        return os.environ.get("GEMINI_API_KEY", "").strip()
 
-cfg = load_config()
+cfg = load_cfg()
+welcome_txt = f"Welcome to **{cfg['name']}** — Ask me **anything** in English, বাংলা, or Banglish, or upload any Photo, PDF, or Code file!"
 
 if "messages" not in st.session_state:
-    st.session_state.messages = [
-        {"role": "assistant", "content": get_welcome(cfg["app_name"])}
-    ]
-if "quick_prompt" not in st.session_state:
-    st.session_state.quick_prompt = None
+    st.session_state.messages = [{"role": "assistant", "content": welcome_txt}]
+if "qp" not in st.session_state:
+    st.session_state.qp = None
 
 with st.sidebar:
-    st.markdown(f"## 🧠 {cfg['app_name']}")
-    st.caption("Gemini 3 Engine • Live Web • Vision & Docs")
-    st.divider()
-
-    engine = st.selectbox(
-        "Intelligence Engine",
-        ["Gemini 3 Flash (Ultra-Fast)", "Gemini 3 Deep Thinking (Pro)"],
-    )
-    is_pro = "Pro" in engine
-
-    mode = st.selectbox("AI Specialist Mode", list(EXPERT_MODES.keys()))
-    live_search = st.toggle("Live Google Search + Sources", value=True)
-
-    st.divider()
-    st.markdown("#### Analyze Image, PDF or File")
-    uploaded_file = st.file_uploader(
-        "Upload photo, math, PDF, or code",
-        type=["png", "jpg", "jpeg", "webp", "pdf", "txt", "py", "cpp", "js", "csv"],
-    )
-    if uploaded_file:
-        if uploaded_file.type.startswith("image/"):
-            st.image(uploaded_file, use_container_width=True)
-        else:
-            st.success(f"Ready: {uploaded_file.name}")
-
-    st.divider()
-    c1, c2 = st.columns(2)
-    if c1.button("New Chat", use_container_width=True):
-        st.session_state.messages = [
-            {"role": "assistant", "content": get_welcome(cfg["app_name"])}
-        ]
+    st.markdown(f"## 🧠 {cfg['name']}")
+    engine = st.selectbox("AI Engine", ["Gemini 3 Flash (Fast)", "Gemini 3 Deep Reasoning (Pro)"])
+    mode = st.selectbox("Expert Mode", ["Universal Genius", "Study & Exam Tutor", "Code Architect", "Math Solver", "Writer & Translator"])
+    web_on = st.toggle("Live Google Search + Sources", value=True)
+    up_file = st.file_uploader("Upload Image, PDF, or Code", type=["png", "jpg", "jpeg", "webp", "pdf", "txt", "py", "cpp", "js"])
+    if up_file and up_file.type.startswith("image/"):
+        st.image(up_file, use_container_width=True)
+    if st.button("New Chat", use_container_width=True):
+        st.session_state.messages = [{"role": "assistant", "content": welcome_txt}]
         st.rerun()
+    with st.expander("QR Code"):
+        st.image(make_qr(cfg["url"]), use_container_width=True)
 
-    notes_txt = "\n\n".join(
-        [f"[{m['role'].upper()}]:\n{m['content']}" for m in st.session_state.messages]
-    )
-    c2.download_button(
-        "Save Notes",
-        data=notes_txt,
-        file_name="OmniMind_Notes.txt",
-        mime="text/plain",
-        use_container_width=True,
-    )
+st.markdown(f"<div class='hero'><h1>{cfg['name'].upper()}</h1><p>{cfg['tag']}</p></div>", unsafe_allow_html=True)
 
-    st.divider()
-    with st.expander("Share QR Code"):
-        qr_img = generate_qr_bytes(cfg.get("app_url", DEFAULT_APP_URL))
-        st.image(qr_img, use_container_width=True)
-        st.download_button(
-            "Download QR (PNG)",
-            data=qr_img,
-            file_name="OmniMind_QR.png",
-            mime="image/png",
-            use_container_width=True,
-        )
+tab1, tab2 = st.tabs(["Ask Anything", "Customize App"])
 
-st.markdown(f"""
-<div class="hero">
-    <h1>{cfg['app_name'].upper()}</h1>
-    <p>{cfg['tagline']}</p>
-</div>
-""", unsafe_allow_html=True)
+with tab1:
+    c1, c2, c3, c4 = st.columns(4)
+    if c1.button("🌍 Live Tech News", use_container_width=True):
+        st.session_state.qp = "What are the top AI and tech breakthroughs right now?"
+    if c2.button("💻 Code Helper", use_container_width=True):
+        st.session_state.qp = "Write an optimal Python binary search function with explanation."
+    if c3.button("🧮 Math Solver", use_container_width=True):
+        st.session_state.qp = "Explain Bayes Theorem with a clear step-by-step example."
+    if c4.button("🇧🇩 বাংলায় প্রশ্ন", use_container_width=True):
+        st.session_state.qp = "আর্টিফিশিয়াল ইন্টেলিজেন্স কীভাবে পড়াশোনা ও ক্যারিয়ার বদলে দিচ্ছে?"
 
-tab_ask, tab_info, tab_set = st.tabs(["Ask Anything", "Capabilities", "Customize App"])
+    for m in st.session_state.messages:
+        with st.chat_message(m["role"]):
+            if m.get("img"):
+                st.image(m["img"], width=250)
+            st.markdown(m["content"])
+            if m.get("src"):
+                with st.expander("Verified Sources"):
+                    for s in m["src"]:
+                        st.markdown(f"- [{s['t']}]({s['u']})")
 
-with tab_ask:
-    b1, b2, b3, b4 = st.columns(4)
-    if b1.button("Live Tech & World News", use_container_width=True):
-        st.session_state.quick_prompt = "What are the top global AI and technology news updates right now?"
-    if b2.button("Write & Explain Code", use_container_width=True):
-        st.session_state.quick_prompt = "Write an optimal Python binary search function and explain time complexity."
-    if b3.button("Solve Math / Logic", use_container_width=True):
-        st.session_state.quick_prompt = "Explain Bayes' Theorem with a clear step-by-step real-world example."
-    if b4.button("বাংলায় প্রশ্ন করুন", use_container_width=True):
-        st.session_state.quick_prompt = "আর্টিফিশিয়াল ইন্টেলিজেন্স কীভাবে আমাদের দৈনন্দিন জীবন ও পড়াশোনা সহজ করছে?"
-
-    for msg in st.session_state.messages:
-        with st.chat_message(msg["role"]):
-            if msg.get("image_bytes"):
-                st.image(msg["image_bytes"], width=260)
-            st.markdown(msg["content"])
-            if msg.get("sources"):
-                with st.expander("Verified Web Sources"):
-                    for s in msg["sources"]:
-                        st.markdown(f"- [{s['title']}]({s['url']})")
-
-    typed = st.chat_input("Ask anything in English, বাংলা, or Banglish...")
-    prompt = typed or st.session_state.quick_prompt
-    if st.session_state.quick_prompt:
-        st.session_state.quick_prompt = None
+    prompt = st.chat_input("Ask anything...") or st.session_state.qp
+    st.session_state.qp = None
 
     if prompt:
-        f_bytes = uploaded_file.getvalue() if uploaded_file is not None else None
-        f_mime = uploaded_file.type if uploaded_file is not None else None
-        f_name = uploaded_file.name if uploaded_file is not None else None
+        fb = up_file.getvalue() if up_file else None
+        fm = up_file.type if up_file else None
+        fn = up_file.name if up_file else None
 
-        u_msg = {"role": "user", "content": prompt}
-        if f_bytes and f_mime and f_mime.startswith("image/"):
-            u_msg["image_bytes"] = f_bytes
-        st.session_state.messages.append(u_msg)
+        um = {"role": "user", "content": prompt}
+        if fb and fm and fm.startswith("image/"):
+            um["img"] = fb
+        st.session_state.messages.append(um)
 
         with st.chat_message("user"):
-            if u_msg.get("image_bytes"):
-                st.image(u_msg["image_bytes"], width=260)
+            if um.get("img"):
+                st.image(um["img"], width=250)
             st.markdown(prompt)
 
-        api_key = get_api_key()
-        if not api_key:
-            st.error("GEMINI_API_KEY is missing in Streamlit Secrets.")
+        key = get_key()
+        if not key:
+            st.error("Missing GEMINI_API_KEY in Secrets.")
         else:
             with st.chat_message("assistant"):
                 box = st.empty()
-                client = genai.Client(api_key=api_key)
+                client = genai.Client(api_key=key)
                 contents = []
-                recent = st.session_state.messages[-10:]
+                recent = st.session_state.messages[-8:]
+                for i, m in enumerate(recent):
+                    r = "user" if m["role"] == "user" else "model"
+                    if i == len(recent) - 1 and fb:
+                        if fm and fm.startswith("image/"):
+                            contents.append(types.Content(role=r, parts=[Image.open(io.BytesIO(fb)), m["content"]]))
+                        elif fm == "application/pdf":
+                            contents.append(types.Content(role=r, parts=[types.Part.from_bytes(data=fb, mime_type="application/pdf"), m["content"]]))
+                        else:
+                            txt = fb.decode("utf-8", errors="replace")[:20000]
+                            contents.append(types.Content(role=r, parts=[types.Part.from_text(text=f"File {fn}:\n{txt}\n\nQuestion: {m['content']}")]))
+                    else:
+                        contents.append(types.Content(role=r, parts=[types.Part.from_text(text=m["content"])]))
 
-                for idx, m in enumerate(recent):
-                    role = "user" if m["role"] == "user" else "model"
-                    if idx == len(recent) - 1 and f_bytes:
-                        if f_mime and f_mime.startswith("image/"):
-                            pil_img = Image.open(io.BytesIO(f_bytes))
-                            contents.append(types.Content(role=role, parts=[pil_img, m["content"]]))
-                        elif f_mime == "application/pdf":
-                            pdf_p = types.Part.from_bytes(data=f_bytes, mime_type="application/pdf")
-                            contents.append(types.
+                sys_msg = f"You are {cfg['name']}, an all-knowing AI ({mode}). Give complete, accurate answers in the user's language so nobody leaves unanswered."
+                tools = [{"google_search": {}}] if web_on else None
+                models = ["gemini-3-pro-preview", "gemini-3-flash", "gemini-2.5-flash"] if "Pro" in engine else ["gemini-3-flash", "gemini-2.5-flash"]
+
+                reply, srcs, ok, err = "", [], False, ""
+                for mid in models:
+                    try:
+                        reply, srcs, seen = "", [], set()
+                        res = client.models.generate_content_stream(
+                            model=mid,
+                            contents=contents,
+                            config=types.GenerateContentConfig(system_instruction=sys_msg, tools=tools, temperature=0.4),
+                        )
+                        for ch in res:
+                            if ch.text:
+                                reply += ch.text
+                                box.markdown(reply + "▌")
+                            try:
+                                gm = getattr(ch.candidates[0], "grounding_metadata", None)
+                                for gc in getattr(gm, "grounding_chunks", None) or []:
+                                    w = getattr(gc, "web", None)
+                                    if w and w.uri not in seen:
+                                        seen.add(w.uri)
+                                        srcs.append({"t": getattr(w, "title", None) or w.uri, "u": w.uri})
+                            except Exception:
+                                pass
+                        if reply.strip():
+                            ok = True
+                            break
+                    except Exception as e:
+                        err = str(e)
+
+                if ok:
+                    box.markdown(reply)
+                    if srcs:
+                        with st.expander("Verified Sources"):
+                            for s in srcs[:5]:
+                                st.markdown(f"- [{s['t']}]({s['u']})")
+                    st.session_state.messages.append({"role": "assistant", "content": reply, "src": srcs[:5]})
+                else:
+                    st.error(f"Error: {err}")
+
+with tab2:
+    with st.form("cfg_f"):
+        nn = st.text_input("App Name", value=cfg["name"])
+        nt = st.text_input("Tagline", value=cfg["tag"])
+        nu = st.text_input("App URL", value=cfg["url"])
+        if st.form_submit_button("Save"):
+            save_cfg({"name": nn.strip() or "OmniMind AI", "tag": nt.strip(), "url": nu.strip() or DEFAULT_URL})
+            st.success("Updated!")
+            st.rerun()
