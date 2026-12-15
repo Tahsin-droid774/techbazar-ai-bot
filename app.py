@@ -1,6 +1,7 @@
 import os
 import re
 import csv
+import json
 import time
 from datetime import datetime
 import streamlit as st
@@ -29,7 +30,33 @@ client = genai.Client(api_key=API_KEY)
 
 ORDER_FILE = "orders.csv"
 PRODUCT_FILE = "products.csv"
+SETTINGS_FILE = "store_settings.json"
 ADMIN_PASSWORD = "admin123"
+
+
+def load_settings():
+    default = {
+        "admin_name": "Tahsin Ahmed",
+        "hotline": "+880 1700-000000",
+        "showroom": "House 12, Road 5, Dhanmondi, Dhaka",
+        "bkash_no": "01700-000000 (Personal)",
+        "nagad_no": "01800-000000 (Personal)",
+        "dhaka_fee": 60,
+        "outside_fee": 120,
+    }
+    if not os.path.isfile(SETTINGS_FILE):
+        with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
+            json.dump(default, f, indent=2)
+        return default
+    with open(SETTINGS_FILE, "r", encoding="utf-8") as f:
+        data = json.load(f)
+    default.update(data)
+    return default
+
+
+def save_settings(cfg):
+    with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
+        json.dump(cfg, f, indent=2)
 
 
 def init_products():
@@ -83,6 +110,7 @@ def save_all_orders(orders):
 
 
 def build_invoice(oid, otime, cname, phone, addr, zone, pname, qty, uprice, sub, deliv, tot, pay_method):
+    cfg = load_settings()
     is_cod = "cod" in pay_method.lower() or "cash" in pay_method.lower()
     stamp_text = "PAYABLE ON DELIVERY" if is_cod else f"PAID VIA {pay_method.upper()}"
     stamp_color = "#d32f2f" if is_cod else "#1b5e20"
@@ -119,7 +147,7 @@ td {{ padding: 10px; border-bottom: 1px solid #eee; font-size: 14px; }}
   <div class="top">
     <div class="brand">
       <h1>TECHBAZAR BD</h1>
-      <p>House 12, Road 5, Dhanmondi, Dhaka<br>Hotline: +880 1700-000000</p>
+      <p>{cfg['showroom']}<br>Hotline: {cfg['hotline']}</p>
     </div>
     <div class="meta">
       <h3>OFFICIAL INVOICE</h3>
@@ -132,7 +160,7 @@ td {{ padding: 10px; border-bottom: 1px solid #eee; font-size: 14px; }}
       <strong>BILLED TO:</strong><br>{cname}<br>Phone: {phone}<br>Address: {addr}
     </div>
     <div class="card">
-      <strong>DELIVERY INFO:</strong><br>Zone: {zone}<br>Payment: {pay_method}<br>Ref: {oid}-BD
+      <strong>DELIVERY & AUTH:</strong><br>Zone: {zone}<br>Payment: {pay_method}<br>Authorized By: {cfg['admin_name']}
     </div>
   </div>
   <table>
@@ -151,7 +179,7 @@ td {{ padding: 10px; border-bottom: 1px solid #eee; font-size: 14px; }}
       <tr class="grand"><td>Grand Total:</td><td class="r">BDT {tot:,}</td></tr>
     </table>
   </div>
-  <div class="foot">7-Day Easy Return Policy Applicable. Computer-generated invoice.</div>
+  <div class="foot">7-Day Easy Return Policy Applicable. Authorized by {cfg['admin_name']}.</div>
   <button class="btn" onclick="window.print()">Print / Save PDF</button>
 </div>
 </body>
@@ -159,17 +187,19 @@ td {{ padding: 10px; border-bottom: 1px solid #eee; font-size: 14px; }}
 
 
 def re_invoice(order_row):
+    cfg = load_settings()
     oid, otime, cname, phone, addr, pname, qty, tot, pay_method, _ = order_row
     qty_int = int(qty) if str(qty).isdigit() else 1
     is_dhaka = "dhaka" in addr.lower() or "ঢাকা" in addr
-    deliv = 60 if is_dhaka else 120
+    deliv = int(cfg["dhaka_fee"]) if is_dhaka else int(cfg["outside_fee"])
     zone = "Inside Dhaka (24 Hrs)" if is_dhaka else "Outside Dhaka (3-4 Days)"
     sub = max(int(tot) - deliv, 0)
     uprice = int(sub / qty_int) if qty_int > 0 else sub
     return build_invoice(oid, otime, cname, phone, addr, zone, pname, qty_int, uprice, sub, deliv, int(tot), pay_method)
 
 
-def save_order_to_csv(c_name, phone, address, p_name, qty="1", pay_method="Cash on Delivery"):
+def save_order_to_csv(c_name, phone, address, p_name, qty="1", pay_method="Cash on Delivery", custom_delivery=None):
+    cfg = load_settings()
     products = load_products()
     unit_price = 0
     for p in products:
@@ -179,8 +209,12 @@ def save_order_to_csv(c_name, phone, address, p_name, qty="1", pay_method="Cash 
     digits = re.sub(r"\D", "", str(qty)) or "1"
     qty_int = int(digits)
     is_dhaka = "dhaka" in address.lower() or "ঢাকা" in address
-    delivery = 60 if is_dhaka else 120
-    zone_label = "Inside Dhaka (24 Hrs)" if is_dhaka else "Outside Dhaka (3-4 Days)"
+    if custom_delivery is not None:
+        delivery = int(custom_delivery)
+        zone_label = "Showroom Pickup" if delivery == 0 else ("Inside Dhaka" if is_dhaka else "Outside Dhaka")
+    else:
+        delivery = int(cfg["dhaka_fee"]) if is_dhaka else int(cfg["outside_fee"])
+        zone_label = "Inside Dhaka (24 Hrs)" if is_dhaka else "Outside Dhaka (3-4 Days)"
     subtotal = unit_price * qty_int
     total_amt = subtotal + delivery if unit_price > 0 else 0
     order_time = datetime.now().strftime("%d %b %Y, %I:%M %p")
@@ -205,17 +239,19 @@ def get_orders_summary():
 if "admin_logged_in" not in st.session_state:
     st.session_state.admin_logged_in = False
 
-st.markdown("""
+cfg = load_settings()
+
+st.markdown(f"""
 <div class="hero">
   <h1>TECHBAZAR BD — AI COMMERCE SUITE</h1>
-  <p>Showroom: Dhanmondi, Dhaka | Hotline: +880 1700-000000 | Delivery: 60 BDT (Dhaka) / 120 BDT (Outside) | COD, bKash, Nagad & Card</p>
+  <p>Showroom: {cfg['showroom']} | Hotline: {cfg['hotline']} | Delivery: {cfg['dhaka_fee']} BDT (Dhaka) / {cfg['outside_fee']} BDT (Outside) | COD, bKash, Nagad & Card</p>
 </div>
 """, unsafe_allow_html=True)
 
 with st.sidebar:
     st.subheader("Store Control")
     if st.session_state.admin_logged_in:
-        st.success("Admin Session: ACTIVE")
+        st.success(f"Logged in: {cfg['admin_name']}")
         if st.button("Lock & Logout", use_container_width=True):
             st.session_state.admin_logged_in = False
             st.rerun()
@@ -228,13 +264,15 @@ with st.sidebar:
         st.rerun()
 
     st.divider()
+    st.subheader("Payment Channels")
+    st.caption(f"**bKash:** `{cfg['bkash_no']}`")
+    st.caption(f"**Nagad:** `{cfg['nagad_no']}`")
+    st.caption("**COD / Card:** Available")
+
+    st.divider()
     st.subheader("Live Catalog")
     for item in load_products():
         st.caption(f"**{item[0]}** — BDT {int(item[1]):,} `[{item[2]}]`")
-
-    st.divider()
-    if st.button("Check AI Models", use_container_width=True):
-        st.write([m.name.replace("models/", "") for m in client.models.list() if "gemini" in m.name])
 
 
 tab_chat, tab_admin = st.tabs(["Customer AI Concierge", "Executive Admin Portal"])
@@ -246,7 +284,7 @@ with tab_admin:
             st.markdown("""
             <div class="login-box">
               <h3 style="color:#818cf8; margin:0;">EXECUTIVE ADMIN GATEWAY</h3>
-              <p style="color:#94a3b8; font-size:13px;">Enter password to access revenue analytics, order status control, and inventory studio.</p>
+              <p style="color:#94a3b8; font-size:13px;">Enter password to access revenue analytics, manual POS orders, inventory, and store settings.</p>
             </div>
             """, unsafe_allow_html=True)
             with st.form("login_form"):
@@ -271,7 +309,7 @@ with tab_admin:
         k3.metric("Avg Order Value", f"BDT {avg_ord:,}")
         k4.metric("Digital Payments", f"{dig_cnt} / {len(valid_orders)}")
 
-        sub1, sub2, sub3 = st.tabs(["Analytics", "Orders & Invoices", "Inventory Studio"])
+        sub1, sub2, sub3, sub4 = st.tabs(["Analytics", "Orders & POS Entry", "Inventory Studio", "Store & Payment Settings"])
 
         with sub1:
             if valid_orders:
@@ -292,6 +330,29 @@ with tab_admin:
                 st.info("No orders yet to display analytics.")
 
         with sub2:
+            with st.expander("+ Create Manual / Direct Walk-in Order (POS)", expanded=False):
+                with st.form("manual_order_form"):
+                    m1, m2, m3 = st.columns(3)
+                    mc_name = m1.text_input("Customer Name", placeholder="Rahim Uddin")
+                    mc_phone = m2.text_input("Customer Phone", placeholder="017XXXXXXXX")
+                    mc_addr = m3.text_input("Delivery Address", placeholder="Dhanmondi, Dhaka")
+
+                    m4, m5, m6, m7 = st.columns(4)
+                    in_stock_items = [p[0] for p in products_list if p[2] == "In Stock"] or [p[0] for p in products_list]
+                    mc_prod = m4.selectbox("Product", in_stock_items)
+                    mc_qty = m5.number_input("Quantity", min_value=1, value=1)
+                    mc_pay = m6.selectbox("Payment Method", ["Cash on Delivery", "bKash", "Nagad", "Card", "Cash (Showroom)"])
+                    mc_zone = m7.selectbox("Delivery Charge", [f"Inside Dhaka ({cfg['dhaka_fee']} BDT)", f"Outside Dhaka ({cfg['outside_fee']} BDT)", "Showroom Pickup (0 BDT)"])
+
+                    if st.form_submit_button("Confirm Direct Order & Generate Invoice", use_container_width=True):
+                        if mc_name.strip() and mc_phone.strip():
+                            fee = 0 if "Pickup" in mc_zone else (int(cfg["dhaka_fee"]) if "Inside" in mc_zone else int(cfg["outside_fee"]))
+                            new_id, new_tot, _ = save_order_to_csv(mc_name.strip(), mc_phone.strip(), mc_addr.strip() or "Showroom", mc_prod, mc_qty, mc_pay, custom_delivery=fee)
+                            st.success(f"Direct Order `{new_id}` created! Total: BDT {new_tot:,}")
+                            st.rerun()
+                        else:
+                            st.error("Please enter Customer Name and Phone Number.")
+
             f1, f2 = st.columns([2, 1])
             q_search = f1.text_input("Search Order ID, Name, Phone", placeholder="TB-...")
             st_filt = f2.selectbox("Filter Status", ["All", "Processing", "Shipped", "Delivered", "Cancelled"])
@@ -355,14 +416,46 @@ with tab_admin:
                     save_products([p for p in products_list if p[0] != dp])
                     st.rerun()
 
+        with sub4:
+            st.markdown("#### Admin Profile, Payment Numbers & Delivery Charges")
+            with st.form("store_settings_form"):
+                s1, s2 = st.columns(2)
+                in_admin = s1.text_input("Admin / Owner Name (Appears on Invoices)", value=cfg["admin_name"])
+                in_hotline = s2.text_input("Store Hotline Number", value=cfg["hotline"])
+                in_showroom = st.text_input("Showroom Address", value=cfg["showroom"])
+
+                s3, s4 = st.columns(2)
+                in_bkash = s3.text_input("bKash Merchant / Personal Number", value=cfg["bkash_no"])
+                in_nagad = s4.text_input("Nagad Merchant / Personal Number", value=cfg["nagad_no"])
+
+                s5, s6 = st.columns(2)
+                in_dhaka = s5.number_input("Inside Dhaka Delivery Charge (BDT)", min_value=0, step=10, value=int(cfg["dhaka_fee"]))
+                in_outside = s6.number_input("Outside Dhaka Delivery Charge (BDT)", min_value=0, step=10, value=int(cfg["outside_fee"]))
+
+                if st.form_submit_button("Save Store & Payment Settings", use_container_width=True):
+                    save_settings({
+                        "admin_name": in_admin.strip(),
+                        "hotline": in_hotline.strip(),
+                        "showroom": in_showroom.strip(),
+                        "bkash_no": in_bkash.strip(),
+                        "nagad_no": in_nagad.strip(),
+                        "dhaka_fee": int(in_dhaka),
+                        "outside_fee": int(in_outside),
+                    })
+                    st.success("Store settings, payment numbers, and delivery charges updated! AI Concierge & Invoices will now use these values.")
+                    st.rerun()
+
 
 with tab_chat:
     cat_text = "\n".join(f"{i+1}. {p[0]} - {int(p[1]):,} BDT ({p[2]})" for i, p in enumerate(load_products()))
     BOT_RULES = (
-        "You are a sales assistant for 'TechBazar BD'. Delivery: 60 BDT inside Dhaka (24h), 120 BDT outside Dhaka. 7-day return. Payment: COD, bKash, Nagad, Card.\n\n"
+        f"You are a sales assistant for 'TechBazar BD' (Managed by {cfg['admin_name']}). "
+        f"Showroom: {cfg['showroom']}. Hotline: {cfg['hotline']}. "
+        f"Delivery: {cfg['dhaka_fee']} BDT inside Dhaka (24h), {cfg['outside_fee']} BDT outside Dhaka. 7-day return. "
+        f"Payment methods: COD, bKash ({cfg['bkash_no']}), Nagad ({cfg['nagad_no']}), Card.\n\n"
         f"CATALOG:\n{cat_text}\n\nRECENT ORDERS:\n{get_orders_summary()}\n\n"
         "RULES:\n"
-        "- Only sell 'In Stock' items. Ask for Name, Phone, Address, and Payment Method.\n"
+        "- Only sell 'In Stock' items. Ask for Name, Phone, Address, and Payment Method (share bKash/Nagad number if customer asks to pay digitally).\n"
         "- When all 4 are given, confirm politely AND end with:\n"
         "[ORDER_CONFIRMED | Name: <Name> | Phone: <Phone> | Address: <Address> | Product: <Product> | Qty: <Qty> | Payment: <Payment>]\n"
         "- For tracking, check RECENT ORDERS and tell the exact Status.\n"
