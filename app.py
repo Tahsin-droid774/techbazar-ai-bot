@@ -93,7 +93,15 @@ with st.sidebar:
     st.markdown(f"## 🧠 {cfg['name']}")
     engine = st.selectbox("AI Engine", ["Gemini 3.5 Flash-Lite (Ultra-Fast)", "Gemini 3.5 Pro (Deep Reasoning)"])
     mode = st.selectbox("Expert Mode", ["Universal Genius", "Study & Exam Tutor", "Code Architect", "Math Solver", "Writer & Translator"])
-    web_on = st.toggle("Live Google Search (Auto-Fallback)", value=False, help="Turn ON for live web search if your API plan supports search grounding.")
+    depth_pref = st.selectbox(
+        "Answer Length",
+        [
+            "Auto (Match Question Style)",
+            "Short & Direct (To the Point)",
+            "Deep & Detailed (Step-by-Step)",
+        ],
+    )
+    web_on = st.toggle("Live Google Search (Auto-Fallback)", value=False)
     up_file = st.file_uploader("Upload Image, PDF, or Code", type=["png", "jpg", "jpeg", "webp", "pdf", "txt", "py", "cpp", "js"])
     if up_file and up_file.type.startswith("image/"):
         st.image(up_file, use_container_width=True)
@@ -130,7 +138,7 @@ with tab1:
                     for s in m["src"]:
                         st.markdown(f"- [{s['t']}]({s['u']})")
 
-    prompt = st.chat_input("Ask anything...") or st.session_state.qp
+    prompt = st.chat_input("Ask anything — short or detailed...") or st.session_state.qp
     st.session_state.qp = None
 
     if prompt:
@@ -169,61 +177,27 @@ with tab1:
                     else:
                         contents.append(types.Content(role=r, parts=[types.Part.from_text(text=m["content"])]))
 
-                sys_msg = f"You are {cfg['name']}, an all-knowing AI ({mode}). Give complete, accurate answers in the user's language so nobody leaves unanswered."
+                if "Short" in depth_pref:
+                    length_rule = "Keep your answer concise, crisp, and strictly to-the-point (2-4 sentences or short bullets) unless code is requested."
+                elif "Deep" in depth_pref:
+                    length_rule = "Provide a comprehensive, in-depth, step-by-step explanation with clear headings, examples, and full context."
+                else:
+                    length_rule = (
+                        "ADAPTIVE RESPONSE LENGTH: Carefully match the user's intent and question depth. "
+                        "If the user asks a quick/simple question or asks for a short answer ('short', 'brief', 'সংক্ষেপে', 'এক কথায়'), reply concisely and directly without fluff. "
+                        "If the user asks for details ('in detail', 'explain', 'বিস্তারিত', 'বুঝিয়ে বলো') or asks a complex coding/math/analytical question, give a thorough, well-structured, step-by-step answer with examples."
+                    )
+
+                sys_msg = (
+                    f"You are {cfg['name']}, an all-knowing AI ({mode}). "
+                    f"Reply in the exact language the user used (English, Bengali, or Banglish). "
+                    f"{length_rule}"
+                )
                 tool_modes = [[{"google_search": {}}], None] if web_on else [None]
 
-                reply, srcs, ok, last_err = "", [], False, ""
+                reply, srcs, ok = "", [], False
                 for api_k in keys:
                     if ok:
                         break
                     client = genai.Client(api_key=api_k)
-                    models = get_working_models(client, prefer_pro=("Pro" in engine))
-                    for mid in models:
-                        if ok:
-                            break
-                        for t_cfg in tool_modes:
-                            try:
-                                reply, srcs, seen = "", [], set()
-                                res = client.models.generate_content_stream(
-                                    model=mid,
-                                    contents=contents,
-                                    config=types.GenerateContentConfig(system_instruction=sys_msg, tools=t_cfg, temperature=0.4),
-                                )
-                                for ch in res:
-                                    if ch.text:
-                                        reply += ch.text
-                                        box.markdown(reply + "▌")
-                                    try:
-                                        gm = getattr(ch.candidates[0], "grounding_metadata", None)
-                                        for gc in getattr(gm, "grounding_chunks", None) or []:
-                                            w = getattr(gc, "web", None)
-                                            if w and w.uri not in seen:
-                                                seen.add(w.uri)
-                                                srcs.append({"t": getattr(w, "title", None) or w.uri, "u": w.uri})
-                                    except Exception:
-                                        pass
-                                if reply.strip():
-                                    ok = True
-                                    break
-                            except Exception as e:
-                                last_err = str(e)
-
-                if ok:
-                    box.markdown(reply)
-                    if srcs:
-                        with st.expander("Verified Sources"):
-                            for s in srcs[:5]:
-                                st.markdown(f"- [{s['t']}]({s['u']})")
-                    st.session_state.messages.append({"role": "assistant", "content": reply, "src": srcs[:5]})
-                else:
-                    st.warning("Free API rate limit reached for this minute. Please wait 30 seconds and try again, or add a fresh Gemini API Key in the sidebar!")
-
-with tab2:
-    with st.form("cfg_f"):
-        nn = st.text_input("App Name", value=cfg["name"])
-        nt = st.text_input("Tagline", value=cfg["tag"])
-        nu = st.text_input("App URL", value=cfg["url"])
-        if st.form_submit_button("Save"):
-            save_cfg({"name": nn.strip() or "OmniMind AI", "tag": nt.strip(), "url": nu.strip() or DEFAULT_URL})
-            st.success("Updated!")
-            st.rerun()
+                    models = get_working_models(client,
