@@ -44,35 +44,34 @@ def make_qr(url):
     qr.make_image(fill_color="black", back_color="white").save(buf, format="PNG")
     return buf.getvalue()
 
-def get_key():
+def get_key(custom_key=""):
+    if custom_key and custom_key.strip():
+        return custom_key.strip()
     try:
         return str(st.secrets["GEMINI_API_KEY"]).strip()
     except Exception:
         return os.environ.get("GEMINI_API_KEY", "").strip()
 
-def get_candidate_models(client, prefer_pro=False):
-    priority = (
+def get_working_models(client, prefer_pro=False):
+    # Strictly modern models; never include retired 2.0/2.5 models
+    primary = (
         ["gemini-3.5-pro", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3-pro", "gemini-3-flash"]
         if prefer_pro
         else ["gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-3.5-pro", "gemini-3-flash"]
     )
-    discovered = []
+    live_list = []
     try:
         for m in client.models.list():
-            mname = getattr(m, "name", "").replace("models/", "")
-            methods = getattr(m, "supported_generation_methods", []) or []
-            if "gemini" in mname and (not methods or "generateContent" in methods):
-                discovered.append(mname)
+            name = getattr(m, "name", "").replace("models/", "")
+            if ("gemini-3" in name or "gemini-4" in name) and "embedding" not in name and "imagen" not in name:
+                live_list.append(name)
     except Exception:
         pass
-    ordered = []
-    for p in priority:
-        if p not in ordered:
-            ordered.append(p)
-    for d in discovered:
-        if d not in ordered and "embedding" not in d and "imagen" not in d:
-            ordered.append(d)
-    return ordered[:6]
+    final = []
+    for x in primary + live_list:
+        if x not in final:
+            final.append(x)
+    return final
 
 cfg = load_cfg()
 welcome_txt = f"Welcome to **{cfg['name']}** — Ask me **anything** in English, বাংলা, or Banglish, or upload any Photo, PDF, or Code file!"
@@ -93,6 +92,8 @@ with st.sidebar:
     if st.button("New Chat", use_container_width=True):
         st.session_state.messages = [{"role": "assistant", "content": welcome_txt}]
         st.rerun()
+    with st.expander("Custom API Key (Optional)"):
+        user_api_key = st.text_input("Paste Gemini Key (if needed)", type="password")
     with st.expander("QR Code"):
         st.image(make_qr(cfg["url"]), use_container_width=True)
 
@@ -139,9 +140,9 @@ with tab1:
                 st.image(um["img"], width=250)
             st.markdown(prompt)
 
-        key = get_key()
+        key = get_key(user_api_key)
         if not key:
-            st.error("Missing GEMINI_API_KEY in Secrets.")
+            st.error("API Key missing. Please configure GEMINI_API_KEY in Streamlit Secrets.")
         else:
             with st.chat_message("assistant"):
                 box = st.empty()
@@ -163,9 +164,9 @@ with tab1:
 
                 sys_msg = f"You are {cfg['name']}, an all-knowing AI ({mode}). Give complete, accurate answers in the user's language so nobody leaves unanswered."
                 tools = [{"google_search": {}}] if web_on else None
-                models = get_candidate_models(client, prefer_pro=("Pro" in engine))
+                models = get_working_models(client, prefer_pro=("Pro" in engine))
 
-                reply, srcs, ok, err = "", [], False, ""
+                reply, srcs, ok, first_err = "", [], False, ""
                 for mid in models:
                     try:
                         reply, srcs, seen = "", [], set()
@@ -191,7 +192,8 @@ with tab1:
                             ok = True
                             break
                     except Exception as e:
-                        err = str(e)
+                        if not first_err:
+                            first_err = f"[{mid}] {e}"
 
                 if ok:
                     box.markdown(reply)
@@ -201,7 +203,7 @@ with tab1:
                                 st.markdown(f"- [{s['t']}]({s['u']})")
                     st.session_state.messages.append({"role": "assistant", "content": reply, "src": srcs[:5]})
                 else:
-                    st.error(f"Error: {err}")
+                    st.error(f"Connection issue: {first_err}")
 
 with tab2:
     with st.form("cfg_f"):
