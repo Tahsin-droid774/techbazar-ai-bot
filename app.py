@@ -43,6 +43,7 @@ def load_settings():
         "nagad_no": "01800-000000 (Personal)",
         "dhaka_fee": 60,
         "outside_fee": 120,
+        "apk_url": "",
     }
     if not os.path.isfile(SETTINGS_FILE):
         with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
@@ -274,6 +275,17 @@ with st.sidebar:
     for item in load_products():
         st.caption(f"**{item[0]}** — BDT {int(item[1]):,} `[{item[2]}]`")
 
+    st.divider()
+    with st.expander("Install App (All Devices)"):
+        st.markdown("""
+        **Android (Chrome):** Menu (`⋮`) -> **Install App**  
+        **iPhone / iPad (Safari):** Share -> **Add to Home Screen**  
+        **Windows (Chrome/Edge):** Address bar -> **Install (`⊕`)**  
+        **Mac (Safari):** Menu -> **File** -> **Add to Dock**
+        """)
+        if cfg.get("apk_url"):
+            st.link_button("Download Android APK", cfg["apk_url"], use_container_width=True)
+
 
 tab_chat, tab_admin = st.tabs(["Customer AI Concierge", "Executive Admin Portal"])
 
@@ -417,7 +429,7 @@ with tab_admin:
                     st.rerun()
 
         with sub4:
-            st.markdown("#### Admin Profile, Payment Numbers & Delivery Charges")
+            st.markdown("#### Admin Profile, Payment Numbers, Delivery Charges & App Link")
             with st.form("store_settings_form"):
                 s1, s2 = st.columns(2)
                 in_admin = s1.text_input("Admin / Owner Name (Appears on Invoices)", value=cfg["admin_name"])
@@ -432,6 +444,8 @@ with tab_admin:
                 in_dhaka = s5.number_input("Inside Dhaka Delivery Charge (BDT)", min_value=0, step=10, value=int(cfg["dhaka_fee"]))
                 in_outside = s6.number_input("Outside Dhaka Delivery Charge (BDT)", min_value=0, step=10, value=int(cfg["outside_fee"]))
 
+                in_apk = st.text_input("Android APK / Direct App Download URL (Optional - Google Drive Link)", value=cfg.get("apk_url", ""), placeholder="https://drive.google.com/...")
+
                 if st.form_submit_button("Save Store & Payment Settings", use_container_width=True):
                     save_settings({
                         "admin_name": in_admin.strip(),
@@ -441,8 +455,9 @@ with tab_admin:
                         "nagad_no": in_nagad.strip(),
                         "dhaka_fee": int(in_dhaka),
                         "outside_fee": int(in_outside),
+                        "apk_url": in_apk.strip(),
                     })
-                    st.success("Store settings, payment numbers, and delivery charges updated! AI Concierge & Invoices will now use these values.")
+                    st.success("Store settings, payment numbers, delivery charges, and app download link updated!")
                     st.rerun()
 
 
