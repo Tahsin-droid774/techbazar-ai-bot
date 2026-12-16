@@ -6,15 +6,12 @@ from google import genai
 from google.genai import types
 
 st.set_page_config(page_title="OmniMind AI", page_icon="🧠", layout="wide")
-
-st.markdown("""
-<style>
+st.markdown("""<style>
 .stApp { background: linear-gradient(135deg, #090d16 0%, #1e1b4b 100%); color: #f8fafc; }
-.hero { background: #1e293b; border: 1px solid #6366f1; border-radius: 16px; padding: 20px; margin-bottom: 16px; }
-.hero h1 { margin: 0; color: #a5b4fc; font-size: 28px; }
+.hero { background: #1e293b; border: 1px solid #6366f1; border-radius: 16px; padding: 18px; margin-bottom: 14px; }
+.hero h1 { margin: 0; color: #a5b4fc; font-size: 26px; }
 .hero p { margin: 4px 0 0; color: #cbd5e1; font-size: 13px; }
-</style>
-""", unsafe_allow_html=True)
+</style>""", unsafe_allow_html=True)
 
 CFG_FILE = "app_config.json"
 DEFAULT_URL = "https://techbazar-ai-bot-8wpxyga9ggtwjdccat2kmb.streamlit.app"
@@ -44,97 +41,79 @@ def make_qr(url):
     qr.make_image(fill_color="black", back_color="white").save(buf, format="PNG")
     return buf.getvalue()
 
-def get_all_keys(custom_key=""):
-    keys = []
-    if custom_key and custom_key.strip():
-        keys.append(custom_key.strip())
+def get_keys(custom=""):
+    keys = [custom.strip()] if custom and custom.strip() else []
     try:
-        for k_name in ["GEMINI_API_KEY", "GEMINI_API_KEY_2", "GEMINI_API_KEY_3"]:
-            if k_name in st.secrets and str(st.secrets[k_name]).strip():
-                val = str(st.secrets[k_name]).strip()
-                if val not in keys:
-                    keys.append(val)
+        for k in ["GEMINI_API_KEY", "GEMINI_API_KEY_2", "GEMINI_API_KEY_3"]:
+            if k in st.secrets and str(st.secrets[k]).strip():
+                v = str(st.secrets[k]).strip()
+                if v not in keys:
+                    keys.append(v)
     except Exception:
         pass
-    env_k = os.environ.get("GEMINI_API_KEY", "").strip()
-    if env_k and env_k not in keys:
-        keys.append(env_k)
     return keys
 
-def get_working_models(client, prefer_pro=False):
-    primary = (
-        ["gemini-3.5-pro", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3-pro", "gemini-3-flash"]
-        if prefer_pro
-        else ["gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-3.5-pro", "gemini-3-flash"]
-    )
-    live_list = []
+def get_models(client, pro=False):
+    pri = ["gemini-3.5-pro", "gemini-3.5-flash", "gemini-3.5-flash-lite"] if pro else ["gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-3.5-pro"]
+    live = []
     try:
         for m in client.models.list():
-            name = getattr(m, "name", "").replace("models/", "")
-            if ("gemini-3" in name or "gemini-4" in name) and "embedding" not in name and "imagen" not in name:
-                live_list.append(name)
+            n = getattr(m, "name", "").replace("models/", "")
+            if ("gemini-3" in n or "gemini-4" in n) and "embedding" not in n and "imagen" not in n:
+                live.append(n)
     except Exception:
         pass
-    final = []
-    for x in primary + live_list:
-        if x not in final:
-            final.append(x)
-    return final
+    res = []
+    for x in pri + live:
+        if x not in res:
+            res.append(x)
+    return res
 
 cfg = load_cfg()
-welcome_txt = f"Welcome to **{cfg['name']}** — Ask me **anything** in English, বাংলা, or Banglish, or upload any Photo, PDF, or Code file!"
-
+welcome = f"Welcome to **{cfg['name']}** — Ask me **anything** in English, বাংলা, or Banglish, or upload any Photo, PDF, or Code file!"
 if "messages" not in st.session_state:
-    st.session_state.messages = [{"role": "assistant", "content": welcome_txt}]
+    st.session_state.messages = [{"role": "assistant", "content": welcome}]
 if "qp" not in st.session_state:
     st.session_state.qp = None
 
 with st.sidebar:
     st.markdown(f"## 🧠 {cfg['name']}")
-    engine = st.selectbox("AI Engine", ["Gemini 3.5 Flash-Lite (Ultra-Fast)", "Gemini 3.5 Pro (Deep Reasoning)"])
-    mode = st.selectbox("Expert Mode", ["Universal Genius", "Study & Exam Tutor", "Code Architect", "Math Solver", "Writer & Translator"])
-    depth_pref = st.selectbox(
-        "Answer Length",
-        [
-            "Auto (Match Question Style)",
-            "Short & Direct (To the Point)",
-            "Deep & Detailed (Step-by-Step)",
-        ],
-    )
-    web_on = st.toggle("Live Google Search (Auto-Fallback)", value=False)
+    engine = st.selectbox("AI Engine", ["Gemini 3.5 Flash-Lite (Fast)", "Gemini 3.5 Pro (Deep)"])
+    mode = st.selectbox("Expert Mode", ["Universal Genius", "Study Tutor", "Code Architect", "Math Solver", "Writer"])
+    depth = st.selectbox("Answer Length", ["Auto (Match Question)", "Short & Direct", "Deep & Detailed"])
+    web_on = st.toggle("Live Google Search", value=False)
     up_file = st.file_uploader("Upload Image, PDF, or Code", type=["png", "jpg", "jpeg", "webp", "pdf", "txt", "py", "cpp", "js"])
     if up_file and up_file.type.startswith("image/"):
         st.image(up_file, use_container_width=True)
     if st.button("New Chat", use_container_width=True):
-        st.session_state.messages = [{"role": "assistant", "content": welcome_txt}]
+        st.session_state.messages = [{"role": "assistant", "content": welcome}]
         st.rerun()
-    with st.expander("Custom API Key (Optional)"):
-        user_api_key = st.text_input("Paste Gemini Key", type="password")
+    with st.expander("Custom API Key"):
+        u_key = st.text_input("Gemini Key", type="password")
     with st.expander("QR Code"):
         st.image(make_qr(cfg["url"]), use_container_width=True)
 
 st.markdown(f"<div class='hero'><h1>{cfg['name'].upper()}</h1><p>{cfg['tag']}</p></div>", unsafe_allow_html=True)
+t1, t2 = st.tabs(["Ask Anything", "Customize App"])
 
-tab1, tab2 = st.tabs(["Ask Anything", "Customize App"])
-
-with tab1:
+with t1:
     c1, c2, c3, c4 = st.columns(4)
-    if c1.button("🌍 Tech & AI Insights", use_container_width=True):
-        st.session_state.qp = "What are the most important advancements in AI and software engineering?"
+    if c1.button("🌍 AI Insights", use_container_width=True):
+        st.session_state.qp = "What are the top AI advancements right now?"
     if c2.button("💻 Code Helper", use_container_width=True):
-        st.session_state.qp = "Write an optimal Python binary search function with explanation."
+        st.session_state.qp = "Write an optimal Python binary search function."
     if c3.button("🧮 Math Solver", use_container_width=True):
-        st.session_state.qp = "Explain Bayes Theorem with a clear step-by-step example."
+        st.session_state.qp = "Explain Bayes Theorem with an example."
     if c4.button("🇧🇩 বাংলায় প্রশ্ন", use_container_width=True):
-        st.session_state.qp = "আর্টিফিশিয়াল ইন্টেলিজেন্স কীভাবে পড়াশোনা ও ক্যারিয়ার বদলে দিচ্ছে?"
+        st.session_state.qp = "আর্টিফিশিয়াল ইন্টেলিজেন্স কীভাবে পড়াশোনা বদলে দিচ্ছে?"
 
     for m in st.session_state.messages:
         with st.chat_message(m["role"]):
             if m.get("img"):
-                st.image(m["img"], width=250)
+                st.image(m["img"], width=240)
             st.markdown(m["content"])
             if m.get("src"):
-                with st.expander("Verified Sources"):
+                with st.expander("Sources"):
                     for s in m["src"]:
                         st.markdown(f"- [{s['t']}]({s['u']})")
 
@@ -145,7 +124,6 @@ with tab1:
         fb = up_file.getvalue() if up_file else None
         fm = up_file.type if up_file else None
         fn = up_file.name if up_file else None
-
         um = {"role": "user", "content": prompt}
         if fb and fm and fm.startswith("image/"):
             um["img"] = fb
@@ -153,12 +131,12 @@ with tab1:
 
         with st.chat_message("user"):
             if um.get("img"):
-                st.image(um["img"], width=250)
+                st.image(um["img"], width=240)
             st.markdown(prompt)
 
-        keys = get_all_keys(user_api_key)
+        keys = get_keys(u_key)
         if not keys:
-            st.error("API Key missing. Add GEMINI_API_KEY in Streamlit Secrets.")
+            st.error("Add GEMINI_API_KEY in Streamlit Secrets.")
         else:
             with st.chat_message("assistant"):
                 box = st.empty()
@@ -173,31 +151,70 @@ with tab1:
                             contents.append(types.Content(role=r, parts=[types.Part.from_bytes(data=fb, mime_type="application/pdf"), m["content"]]))
                         else:
                             txt = fb.decode("utf-8", errors="replace")[:20000]
-                            contents.append(types.Content(role=r, parts=[types.Part.from_text(text=f"File {fn}:\n{txt}\n\nQuestion: {m['content']}")]))
+                            contents.append(types.Content(role=r, parts=[types.Part.from_text(text=f"File {fn}:\n{txt}\n\nQ: {m['content']}")]))
                     else:
                         contents.append(types.Content(role=r, parts=[types.Part.from_text(text=m["content"])]))
 
-                if "Short" in depth_pref:
-                    length_rule = "Keep your answer concise, crisp, and strictly to-the-point (2-4 sentences or short bullets) unless code is requested."
-                elif "Deep" in depth_pref:
-                    length_rule = "Provide a comprehensive, in-depth, step-by-step explanation with clear headings, examples, and full context."
+                if "Short" in depth:
+                    l_rule = "Reply concisely in 2-4 crisp sentences or short bullets."
+                elif "Deep" in depth:
+                    l_rule = "Reply in full detail step-by-step with headings and examples."
                 else:
-                    length_rule = (
-                        "ADAPTIVE RESPONSE LENGTH: Carefully match the user's intent and question depth. "
-                        "If the user asks a quick/simple question or asks for a short answer ('short', 'brief', 'সংক্ষেপে', 'এক কথায়'), reply concisely and directly without fluff. "
-                        "If the user asks for details ('in detail', 'explain', 'বিস্তারিত', 'বুঝিয়ে বলো') or asks a complex coding/math/analytical question, give a thorough, well-structured, step-by-step answer with examples."
-                    )
+                    l_rule = "Match the user's question: if asked briefly or simply, give a concise direct answer; if asked in detail or complex, give a thorough step-by-step explanation."
 
-                sys_msg = (
-                    f"You are {cfg['name']}, an all-knowing AI ({mode}). "
-                    f"Reply in the exact language the user used (English, Bengali, or Banglish). "
-                    f"{length_rule}"
-                )
-                tool_modes = [[{"google_search": {}}], None] if web_on else [None]
-
+                sys_msg = f"You are {cfg['name']}, an all-knowing AI ({mode}). Reply in the user's language. {l_rule}"
+                t_modes = [[{"google_search": {}}], None] if web_on else [None]
                 reply, srcs, ok = "", [], False
-                for api_k in keys:
+
+                for k in keys:
                     if ok:
                         break
-                    client = genai.Client(api_key=api_k)
-                    models = get_working_models(client,
+                    client = genai.Client(api_key=k)
+                    for mid in get_models(client, pro=("Pro" in engine)):
+                        if ok:
+                            break
+                        for tm in t_modes:
+                            try:
+                                reply, srcs, seen = "", [], set()
+                                res = client.models.generate_content_stream(
+                                    model=mid, contents=contents,
+                                    config=types.GenerateContentConfig(system_instruction=sys_msg, tools=tm, temperature=0.4),
+                                )
+                                for ch in res:
+                                    if ch.text:
+                                        reply += ch.text
+                                        box.markdown(reply + "▌")
+                                    try:
+                                        gm = getattr(ch.candidates[0], "grounding_metadata", None)
+                                        for gc in getattr(gm, "grounding_chunks", None) or []:
+                                            w = getattr(gc, "web", None)
+                                            if w and w.uri not in seen:
+                                                seen.add(w.uri)
+                                                srcs.append({"t": getattr(w, "title", None) or w.uri, "u": w.uri})
+                                    except Exception:
+                                        pass
+                                if reply.strip():
+                                    ok = True
+                                    break
+                            except Exception:
+                                pass
+
+                if ok:
+                    box.markdown(reply)
+                    if srcs:
+                        with st.expander("Sources"):
+                            for s in srcs[:5]:
+                                st.markdown(f"- [{s['t']}]({s['u']})")
+                    st.session_state.messages.append({"role": "assistant", "content": reply, "src": srcs[:5]})
+                else:
+                    st.warning("Rate limit reached. Wait 30s or add a fresh API Key in sidebar.")
+
+with t2:
+    with st.form("cfg_f"):
+        nn = st.text_input("App Name", value=cfg["name"])
+        nt = st.text_input("Tagline", value=cfg["tag"])
+        nu = st.text_input("App URL", value=cfg["url"])
+        if st.form_submit_button("Save"):
+            save_cfg({"name": nn.strip() or "OmniMind AI", "tag": nt.strip(), "url": nu.strip() or DEFAULT_URL})
+            st.success("Updated!")
+            st.rerun()
