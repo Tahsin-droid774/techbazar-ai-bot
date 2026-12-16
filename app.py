@@ -11,8 +11,8 @@ from google.genai import types
 st.set_page_config(page_title="OmniMind AI | Super-Suite", page_icon="🧠", layout="wide")
 st.markdown("""<style>
 .stApp { background: radial-gradient(circle at 12% 12%, #1e1b4b 0%, #090d16 48%, #020617 100%); color: #f8fafc; }
-.hero { background: linear-gradient(125deg, #312e81 0%, #0f172a 60%, #164e63 100%); border: 1px solid #6366f1; border-radius: 18px; padding: 18px 24px; margin-bottom: 14px; }
-.hero h1 { margin: 0; color: #a5b4fc; font-size: 28px; }
+.hero { background: linear-gradient(125deg, #312e81 0%, #0f172a 60%, #164e63 100%); border: 1px solid #6366f1; border-radius: 16px; padding: 16px 22px; margin-bottom: 14px; }
+.hero h1 { margin: 0; color: #a5b4fc; font-size: 26px; }
 .hero p { margin: 4px 0 0; color: #cbd5e1; font-size: 13px; }
 </style>""", unsafe_allow_html=True)
 
@@ -20,7 +20,7 @@ CFG_FILE = "app_config.json"
 DEFAULT_URL = "https://techbazar-ai-bot-8wpxyga9ggtwjdccat2kmb.streamlit.app"
 
 def load_cfg():
-    base = {"name": "OmniMind AI", "tag": "Continuous AI Chat • Image Studio • Presentation (PPTX) Generator", "url": DEFAULT_URL}
+    base = {"name": "OmniMind AI", "tag": "Continuous AI Chat • Image Studio • Presentation (PPTX) Maker", "url": DEFAULT_URL}
     if os.path.exists(CFG_FILE):
         try:
             with open(CFG_FILE, "r") as f:
@@ -72,49 +72,37 @@ def get_models(client, pro=False):
             res.append(x)
     return res
 
-def build_pptx_file(slides_data, theme="Dark Tech"):
+def build_pptx(slides_data, theme="Dark Tech"):
     prs = Presentation()
-    prs.slide_width = Inches(13.333)
-    prs.slide_height = Inches(7.5)
-    blank = prs.slide_layouts[6]
-
-    bg_rgb = RGBColor(15, 23, 42) if theme == "Dark Tech" else RGBColor(248, 250, 252)
-    title_rgb = RGBColor(129, 140, 248) if theme == "Dark Tech" else RGBColor(30, 27, 75)
-    body_rgb = RGBColor(241, 245, 249) if theme == "Dark Tech" else RGBColor(30, 41, 59)
-
+    prs.slide_width, prs.slide_height = Inches(13.333), Inches(7.5)
+    bg_c = RGBColor(15, 23, 42) if theme == "Dark Tech" else RGBColor(248, 250, 252)
+    t_c = RGBColor(129, 140, 248) if theme == "Dark Tech" else RGBColor(30, 27, 75)
+    b_c = RGBColor(241, 245, 249) if theme == "Dark Tech" else RGBColor(30, 41, 59)
     for idx, s in enumerate(slides_data):
-        slide = prs.slides.add_slide(blank)
-        bg = slide.background.fill
-        bg.solid()
-        bg.fore_color.rgb = bg_rgb
-
-        t_box = slide.shapes.add_textbox(Inches(0.8), Inches(0.6), Inches(11.7), Inches(1.2))
-        tf = t_box.text_frame
+        sl = prs.slides.add_slide(prs.slide_layouts[6])
+        sl.background.fill.solid()
+        sl.background.fill.fore_color.rgb = bg_c
+        tf = sl.shapes.add_textbox(Inches(0.8), Inches(0.6), Inches(11.7), Inches(1.2)).text_frame
         tf.word_wrap = True
         p = tf.paragraphs[0]
         p.text = s.get("title", f"Slide {idx+1}")
         p.font.size = Pt(34 if idx == 0 else 28)
         p.font.bold = True
-        p.font.color.rgb = title_rgb
-
-        b_box = slide.shapes.add_textbox(Inches(0.9), Inches(2.0), Inches(11.5), Inches(4.8))
-        bf = b_box.text_frame
+        p.font.color.rgb = t_c
+        bf = sl.shapes.add_textbox(Inches(0.9), Inches(2.0), Inches(11.5), Inches(4.8)).text_frame
         bf.word_wrap = True
-        bullets = s.get("bullets", [])
-        for bi, line in enumerate(bullets):
+        for bi, line in enumerate(s.get("bullets", [])):
             bp = bf.paragraphs[0] if bi == 0 else bf.add_paragraph()
             bp.text = f"• {line}" if idx > 0 else line
             bp.font.size = Pt(22 if idx == 0 else 20)
-            bp.font.color.rgb = body_rgb
+            bp.font.color.rgb = b_c
             bp.space_after = Pt(14)
-
     out = io.BytesIO()
     prs.save(out)
     return out.getvalue()
 
 cfg = load_cfg()
-welcome = f"Welcome to **{cfg['name']}**! Ask continuous follow-up questions, generate **AI Images**, or create downloadable **PowerPoint Presentations**—all in one place!"
-
+welcome = f"Welcome to **{cfg['name']}**! Ask continuous follow-up questions, generate **AI Images**, or create downloadable **PowerPoint Presentations**!"
 if "messages" not in st.session_state:
     st.session_state.messages = [{"role": "assistant", "content": welcome}]
 if "qp" not in st.session_state:
@@ -124,13 +112,11 @@ if "active_doc" not in st.session_state:
 
 with st.sidebar:
     st.markdown(f"## 🧠 {cfg['name']}")
-    st.caption(f"Memory: {len(st.session_state.messages)} messages")
+    st.caption(f"Memory: {len(st.session_state.messages)} msgs")
     engine = st.selectbox("AI Engine", ["Gemini 3.5 Flash-Lite (Fast)", "Gemini 3.5 Pro (Deep)"])
-    mode = st.selectbox("AI Super-Role", ["All-in-One Genius", "Study & Research Mentor", "Senior Code Architect", "Math & Logic Solver", "Writer & Translator"])
+    mode = st.selectbox("Super-Role", ["All-in-One Genius", "Study Mentor", "Code Architect", "Math Solver", "Writer"])
     depth = st.selectbox("Answer Style", ["Auto (Match Question)", "Short & Direct", "Deep & Step-by-Step"])
     web_on = st.toggle("Live Web Search", value=False)
-
-    st.divider()
     up_file = st.file_uploader("Persistent File (Image/PDF/Code)", type=["png", "jpg", "jpeg", "webp", "pdf", "txt", "py", "cpp", "js", "csv"])
     if up_file:
         st.session_state.active_doc = {"name": up_file.name, "type": up_file.type, "bytes": up_file.getvalue()}
@@ -142,57 +128,46 @@ with st.sidebar:
         if st.button("Clear File", use_container_width=True):
             st.session_state.active_doc = None
             st.rerun()
-
-    st.divider()
     c_a, c_b = st.columns(2)
     if c_a.button("New Session", use_container_width=True):
         st.session_state.messages = [{"role": "assistant", "content": welcome}]
         st.session_state.active_doc = None
         st.rerun()
-    full_log = "\n\n".join([f"[{m['role'].upper()}]:\n{m['content']}" for m in st.session_state.messages])
-    c_b.download_button("Export Chat", data=full_log, file_name="OmniMind_Chat.txt", mime="text/plain", use_container_width=True)
-
+    c_b.download_button("Export Chat", data="\n\n".join([f"[{m['role'].upper()}]: {m['content']}" for m in st.session_state.messages]), file_name="OmniMind_Chat.txt", use_container_width=True)
     with st.expander("Backup API Key"):
         u_key = st.text_input("Paste Gemini Key", type="password")
-    with st.expander("Share QR Code"):
+    with st.expander("QR Code"):
         st.image(make_qr(cfg["url"]), use_container_width=True)
 
 st.markdown(f"<div class='hero'><h1>{cfg['name'].upper()}</h1><p>{cfg['tag']}</p></div>", unsafe_allow_html=True)
-t_chat, t_img, t_ppt, t_set = st.tabs(["💬 Continuous AI Chat", "🎨 AI Image Studio", "📊 Presentation (PPTX) Maker", "⚙️ Customize"])
+t_chat, t_img, t_ppt, t_set = st.tabs(["💬 Continuous AI Chat", "🎨 AI Image Studio", "📊 PPTX Slide Maker", "⚙️ Customize"])
 
-# === TAB 1: CONTINUOUS CHAT ===
 with t_chat:
     for m in st.session_state.messages:
         with st.chat_message(m["role"]):
             st.markdown(m["content"])
-
     if len(st.session_state.messages) > 1 and st.session_state.messages[-1]["role"] == "assistant":
         f1, f2, f3 = st.columns(3)
-        if f1.button("➡️ Continue / পরের অংশ", use_container_width=True):
+        if f1.button("➡️ Continue", use_container_width=True):
             st.session_state.qp = "Continue from where you stopped and explain the next part."
-        if f2.button("💡 Examples / উদাহরণ দাও", use_container_width=True):
+        if f2.button("💡 Examples", use_container_width=True):
             st.session_state.qp = "Give practical real-world examples for your previous explanation."
-        if f3.button("⚡ Summarize / সংক্ষেপে", use_container_width=True):
+        if f3.button("⚡ Summarize", use_container_width=True):
             st.session_state.qp = "Summarize our discussion so far in crisp bullet points."
 
-    prompt = st.chat_input("Ask anything — continuous memory active...") or st.session_state.qp
+    prompt = st.chat_input("Ask anything...") or st.session_state.qp
     st.session_state.qp = None
-
     if prompt:
         st.session_state.messages.append({"role": "user", "content": prompt})
         with st.chat_message("user"):
             st.markdown(prompt)
-
         keys = get_keys(u_key)
         if not keys:
-            st.error("Add GEMINI_API_KEY in Streamlit Secrets.")
+            st.error("Add GEMINI_API_KEY in Secrets.")
         else:
             with st.chat_message("assistant"):
                 box = st.empty()
-                contents = []
-                history = st.session_state.messages[-40:]
-                doc = st.session_state.active_doc
-
+                contents, history, doc = [], st.session_state.messages[-40:], st.session_state.active_doc
                 for i, m in enumerate(history):
                     r = "user" if m["role"] == "user" else "model"
                     if i == len(history) - 1 and doc:
@@ -205,13 +180,44 @@ with t_chat:
                             contents.append(types.Content(role=r, parts=[types.Part.from_text(text=f"File ({doc['name']}):\n{txt}\n\nQ: {m['content']}")]))
                     else:
                         contents.append(types.Content(role=r, parts=[types.Part.from_text(text=m["content"])]))
-
-                l_rule = "Be concise (2-4 crisp sentences)." if "Short" in depth else ("Give a deep step-by-step guide." if "Deep" in depth else "Match user intent: brief for short questions, detailed for complex ones.")
-                sys_msg = f"You are {cfg['name']} ({mode}). Track full conversation history and continue seamlessly on follow-ups without asking the user to repeat context. Reply in user's language. {l_rule}"
-                t_modes = [[{"google_search": {}}], None] if web_on else [None]
+                l_rule = "Be concise." if "Short" in depth else ("Give deep step-by-step details." if "Deep" in depth else "Match user intent: brief for short questions, detailed for complex ones.")
+                sys_msg = f"You are {cfg['name']} ({mode}). Track full conversation history and continue seamlessly on follow-ups. Reply in user's language. {l_rule}"
                 reply, ok = "", False
-
                 for k in keys:
-                    if ok:
-                        break
-                    client =
+                    if ok: break
+                    client = genai.Client(api_key=k)
+                    for mid in get_models(client, pro=("Pro" in engine)):
+                        if ok: break
+                        for tm in ([[{"google_search": {}}], None] if web_on else [None]):
+                            try:
+                                reply = ""
+                                res = client.models.generate_content_stream(model=mid, contents=contents, config=types.GenerateContentConfig(system_instruction=sys_msg, tools=tm, temperature=0.4))
+                                for ch in res:
+                                    if ch.text:
+                                        reply += ch.text
+                                        box.markdown(reply + "▌")
+                                if reply.strip():
+                                    ok = True
+                                    break
+                            except Exception:
+                                pass
+                if ok:
+                    box.markdown(reply)
+                    st.session_state.messages.append({"role": "assistant", "content": reply})
+                    st.rerun()
+                else:
+                    st.warning("Rate limit reached. Wait 30s or add backup keys in Secrets.")
+
+with t_img:
+    st.subheader("🎨 AI Image Studio")
+    img_p = st.text_area("Describe image:", placeholder="e.g. Futuristic smart city in Dhaka at night, 8k cinematic")
+    ratio = st.selectbox("Aspect Ratio", ["1:1", "16:9", "9:16", "4:3"])
+    if st.button("Generate Image", use_container_width=True):
+        keys = get_keys(u_key)
+        if img_p.strip() and keys:
+            with st.spinner("Generating image..."):
+                gen_ok = False
+                for k in keys:
+                    if gen_ok: break
+                    client = genai.Client(api_key=k)
+                    for im in ["imagen-3.0-generate-002", "imagen-3.0-fast
